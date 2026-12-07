@@ -13,6 +13,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -20,7 +21,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -35,8 +35,10 @@ import com.chessnow.app.databinding.OverlayPanelBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 
 class OverlayService : Service() {
 
@@ -55,6 +57,9 @@ class OverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureReady = false
 
     private val serviceJob = Job()
     private val scope = CoroutineScope(Dispatchers.Main + serviceJob)
@@ -101,8 +106,9 @@ class OverlayService : Service() {
                 intent.getParcelableExtra(EXTRA_RESULT_DATA)
             }
             if (code == Activity.RESULT_OK && data != null) {
-                setupProjection(code, data)
-                Toast.makeText(this, "Képernyő engedély OK – nyomj Learn-t", Toast.LENGTH_SHORT).show()
+                // Only call getMediaProjection ONCE with this resultData
+                setupProjectionOnce(code, data)
+                Toast.makeText(this, "Képernyő OK – nyomj Learn-t", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Képernyő engedély elutasítva", Toast.LENGTH_SHORT).show()
             }
@@ -112,67 +118,119 @@ class OverlayService : Service() {
         return START_STICKY
     }
 
-    private fun setupProjection(resultCode: Int, data: Intent) {
+    private fun setupProjectionOnce(resultCode: Int, data: Intent) {
+        // Tear down any previous session fully
+        teardownCapture()
+        try {
+            mediaProjection?.stop()
+        } catch (_: Exception) {}
+        mediaProjection = null
+        captureReady = false
+
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection?.stop()
-        mediaProjection = mpm.getMediaProjection(resultCode, data)
-        mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+        val mp = try {
+            mpm.getMediaProjection(resultCode, data)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Engedély lejárt – kérd újra Learn-nel", Toast.LENGTH_LONG).show()
+            return
+        } ?: return
+
+        mediaProjection = mp
+        mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                teardownCapture()
+                mainHandler.post {
+                    teardownCapture()
+                    mediaProjection = null
+                    captureReady = false
+                }
             }
         }, mainHandler)
+
+        // Create VirtualDisplay exactly once for this projection instance
+        val metrics = resources.displayMetrics
+        captureWidth = metrics.widthPixels
+        captureHeight = metrics.heightPixels
+        val density = metrics.densityDpi
+
+        imageReader = ImageReader.newInstance(
+            captureWidth, captureHeight, PixelFormat.RGBA_8888, 3
+        )
+
+        virtualDisplay = try {
+            mp.createVirtualDisplay(
+                "ChessNowCapture",
+                captureWidth,
+                captureHeight,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader!!.surface,
+                null,
+                mainHandler
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "Rögzítés indítása sikertelen", Toast.LENGTH_SHORT).show()
+            teardownCapture()
+            mediaProjection = null
+            return
+        }
+
+        captureReady = true
     }
 
     private fun ensureProjectionOrRequest() {
-        if (mediaProjection != null) return
+        if (mediaProjection != null && captureReady) return
+        // Need a fresh permission dialog – never reuse old resultData
         val i = Intent(this, CapturePermissionActivity::class.java)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(i)
     }
 
+    /** Grab one frame from the already-running VirtualDisplay. */
     private fun captureScreen(): Bitmap? {
-        val mp = mediaProjection ?: return null
-        val metrics = resources.displayMetrics
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
-        val density = metrics.densityDpi
+        if (!captureReady || imageReader == null || mediaProjection == null) return null
 
-        imageReader?.close()
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        virtualDisplay?.release()
-        virtualDisplay = mp.createVirtualDisplay(
-            "ChessNowCapture",
-            width, height, density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface, null, mainHandler
-        )
-
-        // Wait briefly for a frame
-        Thread.sleep(120)
-        val image = imageReader?.acquireLatestImage() ?: return null
+        // Drain older frames, keep the newest
+        var image: Image? = null
         try {
+            // Give the display a moment to produce a frame if needed
+            var attempts = 0
+            while (attempts < 8) {
+                image?.close()
+                image = imageReader!!.acquireLatestImage()
+                if (image != null) break
+                Thread.sleep(40)
+                attempts++
+            }
+            if (image == null) return null
+
             val plane = image.planes[0]
-            val buffer = plane.buffer
+            val buffer: ByteBuffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * width
+            val rowPadding = rowStride - pixelStride * captureWidth
+
             val bitmap = Bitmap.createBitmap(
-                width + rowPadding / pixelStride,
-                height,
+                captureWidth + rowPadding / pixelStride,
+                captureHeight,
                 Bitmap.Config.ARGB_8888
             )
+            buffer.rewind()
             bitmap.copyPixelsFromBuffer(buffer)
-            return Bitmap.createBitmap(bitmap, 0, 0, width, height)
+            return Bitmap.createBitmap(bitmap, 0, 0, captureWidth, captureHeight)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return null
         } finally {
-            image.close()
+            image?.close()
         }
     }
 
     private fun teardownCapture() {
-        virtualDisplay?.release()
+        try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
-        imageReader?.close()
+        try { imageReader?.close() } catch (_: Exception) {}
         imageReader = null
+        captureReady = false
     }
 
     private fun showBubble() {
@@ -261,7 +319,6 @@ class OverlayService : Service() {
             val root = panelBinding!!.root
             panelView = root
 
-            // Rename Analyze → Learn in UI text if needed
             panelBinding!!.btnAnalyze.text = "Learn"
             panelBinding!!.btnAnalyze.setOnClickListener { learnFromScreen() }
             panelBinding!!.btnPaste.setOnClickListener { pasteFenFromClipboard() }
@@ -278,10 +335,7 @@ class OverlayService : Service() {
                 panelBinding!!.tvHint.text =
                     if (whiteToMove) "White to move" else "Black to move"
             }
-            panelBinding!!.btnStop.setOnClickListener {
-                // Only hide menu; keep bubble + arrows
-                hidePanel()
-            }
+            panelBinding!!.btnStop.setOnClickListener { hidePanel() }
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -297,8 +351,7 @@ class OverlayService : Service() {
 
             windowManager.addView(root, params)
             isPanelVisible = true
-            panelBinding!!.tvHint.text =
-                "Nyisd a chess.com-ot (START állás), majd Learn."
+            panelBinding!!.tvHint.text = "Nyisd a chess.com-ot, majd Learn."
         } catch (e: Exception) {
             Toast.makeText(this, "Panel hiba: ${e.message}", Toast.LENGTH_LONG).show()
             e.printStackTrace()
@@ -315,22 +368,32 @@ class OverlayService : Service() {
     }
 
     private fun learnFromScreen() {
-        if (mediaProjection == null) {
+        if (mediaProjection == null || !captureReady) {
             panelBinding?.tvHint?.text = "Képernyő engedély kell…"
+            panelBinding?.tvResult?.text = ""
+            panelBinding?.tvEval?.text = ""
             ensureProjectionOrRequest()
             return
         }
 
-        panelBinding?.tvResult?.text = "Képernyő elemzése…"
+        panelBinding?.tvResult?.text = "Elemzés…"
         panelBinding?.tvEval?.text = ""
+        panelBinding?.tvHint?.text = "Képernyő olvasása…"
 
         scope.launch {
             try {
+                // Brief delay so UI settles (menu still visible is ok)
+                delay(80)
                 val bmp = withContext(Dispatchers.IO) { captureScreen() }
                 if (bmp == null) {
-                    panelBinding?.tvResult?.text = "Nem sikerült a kép"
-                    panelBinding?.tvHint?.text = "Add meg újra a képernyő engedélyt (Learn)"
+                    panelBinding?.tvResult?.text = ""
+                    panelBinding?.tvEval?.text = ""
+                    panelBinding?.tvHint?.text = "Nem sikerült a kép – nyomj Learn-t újra"
+                    // Projection may have died – ask for a fresh one
+                    teardownCapture()
+                    try { mediaProjection?.stop() } catch (_: Exception) {}
                     mediaProjection = null
+                    captureReady = false
                     ensureProjectionOrRequest()
                     return@launch
                 }
@@ -339,8 +402,9 @@ class OverlayService : Service() {
                     BoardVision.analyzeScreenshot(bmp, flipped)
                 }
                 if (vision == null) {
-                    panelBinding?.tvResult?.text = "Tábla nem található"
-                    panelBinding?.tvHint?.text = "Tedd középre a sakktáblát, majd Learn"
+                    panelBinding?.tvResult?.text = ""
+                    panelBinding?.tvEval?.text = ""
+                    panelBinding?.tvHint?.text = "Tábla nem látszik – tedd középre"
                     return@launch
                 }
 
@@ -364,9 +428,26 @@ class OverlayService : Service() {
                     ArrowHint(it.from, it.to, it.percent, it.primary)
                 }
             } catch (e: Exception) {
-                panelBinding?.tvResult?.text = "Hiba"
-                panelBinding?.tvEval?.text = e.message
+                // Never show raw Android MediaProjection stack traces
+                val msg = e.message ?: ""
+                val friendly = when {
+                    msg.contains("resultData", ignoreCase = true) ||
+                        msg.contains("MediaProjection", ignoreCase = true) ||
+                        msg.contains("VirtualDisplay", ignoreCase = true) ||
+                        msg.contains("timed out", ignoreCase = true) ->
+                        "Engedély lejárt – nyomj Learn-t újra"
+                    else -> "Próbáld újra Learn-nel"
+                }
+                panelBinding?.tvResult?.text = ""
+                panelBinding?.tvEval?.text = ""
+                panelBinding?.tvHint?.text = friendly
                 e.printStackTrace()
+
+                // Reset projection so next Learn requests a fresh permission
+                teardownCapture()
+                try { mediaProjection?.stop() } catch (_: Exception) {}
+                mediaProjection = null
+                captureReady = false
             }
         }
     }
@@ -379,8 +460,7 @@ class OverlayService : Service() {
             if (text.contains("/")) {
                 currentFen = text
                 whiteToMove = !text.contains(" b ")
-                panelBinding?.tvHint?.text = "FEN beillesztve ✓ – Analyze/Learn"
-                // still run engine + arrows if we have a board rect
+                panelBinding?.tvHint?.text = "FEN beillesztve ✓"
                 scope.launch {
                     val result = withContext(Dispatchers.Default) { ChessEngine.analyze(currentFen) }
                     panelBinding?.tvResult?.text = result.moveText
@@ -444,7 +524,7 @@ class OverlayService : Service() {
         bubbleView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         bubbleView = null
         teardownCapture()
-        mediaProjection?.stop()
+        try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
         serviceJob.cancel()
     }
