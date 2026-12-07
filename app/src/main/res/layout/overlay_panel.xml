@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/overlayRoot"
-    android:layout_width="280dp"
+    android:layout_width="300dp"
     android:layout_height="wrap_content"
     android:background="@drawable/overlay_background"
-    android:elevation="8dp"
+    android:clickable="true"
+    android:focusable="true"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -24,14 +24,15 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <ImageButton
+        <Button
             android:id="@+id/btnClose"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Close"
-            android:src="@android:drawable/ic_menu_close_clear_cancel"
-            app:tint="@color/text_secondary" />
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:text="X"
+            android:textColor="@color/text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <EditText
@@ -42,21 +43,25 @@
         android:background="@drawable/edittext_bg"
         android:fontFamily="monospace"
         android:hint="@string/fen_hint"
-        android:inputType="textMultiLine"
-        android:minLines="2"
+        android:importantForAutofill="no"
+        android:inputType="textMultiLine|textNoSuggestions"
+        android:minLines="3"
         android:padding="12dp"
         android:textColor="@color/text_primary"
         android:textColorHint="@color/text_secondary"
         android:textSize="12sp" />
 
-    <com.google.android.material.button.MaterialButton
+    <Button
         android:id="@+id/btnAnalyze"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="56dp"
         android:layout_marginTop="12dp"
+        android:background="@color/primary"
         android:text="@string/analyze"
-        app:backgroundTint="@color/primary"
-        app:cornerRadius="8dp" />
+        android:textAllCaps="false"
+        android:textColor="@color/on_primary"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/tvResult"
