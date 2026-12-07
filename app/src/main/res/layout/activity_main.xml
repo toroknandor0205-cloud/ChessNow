@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Minimalist floating analysis for chess"
+            android:text="Lebegő sakkelemző"
             android:textColor="@color/text_secondary"
             android:textSize="15sp" />
 
@@ -39,7 +39,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="How to use"
+            android:text="Használat"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -49,7 +49,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:lineSpacingExtra="4dp"
-            android:text="1. Grant overlay permission\n2. Start the floating bubble\n3. Open chess.com (or any chess app)\n4. Paste a FEN position into the panel\n5. Tap Analyze for a suggested move"
+            android:text="1. Nyomd meg az Overlay engedélyt és kapcsold BE\n2. Nyomd meg az Overlay indítása gombot\n3. Megjelenik egy fekete buborék – húzd el, koppints rá\n4. Illeszd be a FEN-t (chess.com → Analysis → Copy FEN)\n5. Analyze → megjelenik a javasolt lépés"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
