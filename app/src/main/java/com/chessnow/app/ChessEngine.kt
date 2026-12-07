@@ -73,11 +73,21 @@ object ChessEngine {
         }
         val file = move.to % 8
         val rank = move.to / 8
-        if (file in 2..5 && rank in 2..5) score += 30
+        if (file in 2..5 && rank in 2..5) score += 40
         val fromPiece = board.pieceAt(move.from)
-        if (fromPiece == 'N' || fromPiece == 'n' || fromPiece == 'B' || fromPiece == 'b') {
-            if (rank in 2..5) score += 15
+        val uci = move.toUci()
+        when (uci) {
+            "e2e4", "e7e5" -> score += 120
+            "d2d4", "d7d5" -> score += 110
+            "g1f3", "g8f6" -> score += 100
+            "b1c3", "b8c6" -> score += 90
+            "c2c4", "c7c5" -> score += 85
+            "e2e3", "d2d3" -> score += 40
         }
+        if (fromPiece == 'N' || fromPiece == 'n' || fromPiece == 'B' || fromPiece == 'b') {
+            if (rank in 2..5) score += 20
+        }
+        if ((fromPiece == 'P' || fromPiece == 'p') && (rank == 3 || rank == 4)) score += 25
         return score
     }
 
