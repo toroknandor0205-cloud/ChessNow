@@ -22,15 +22,11 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;35.0.0
-
-      - name: Accept Android licenses
-        run: |
-          yes | sdkmanager --licenses || true
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: true
 
       - name: Generate Gradle Wrapper
         run: |
-          # Ensure we have a working wrapper (jar is binary and was not committed)
           gradle wrapper --gradle-version 8.9
           chmod +x gradlew
 
