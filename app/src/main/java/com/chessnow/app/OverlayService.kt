@@ -144,8 +144,7 @@ class OverlayService : Service() {
     private fun showPanel() {
         if (panelView != null) return
         try {
-            bubbleView?.visibility = View.GONE
-
+            // Keep bubble visible – user can still drag it
             panelBinding = OverlayPanelBinding.inflate(LayoutInflater.from(this))
             val root = panelBinding!!.root
             panelView = root
@@ -163,17 +162,18 @@ class OverlayService : Service() {
                 panelBinding!!.tvHint.text =
                     if (whiteToMove) "White to move" else "Black to move"
             }
+            // Stop = only hide the menu bar, keep floating bubble
             panelBinding!!.btnStop.setOnClickListener {
                 hidePanel()
-                stopSelf()
             }
 
+            // FLAG_NOT_TOUCH_MODAL = touches OUTSIDE the bar go to chess.com / other apps
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType(),
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -182,9 +182,7 @@ class OverlayService : Service() {
 
             windowManager.addView(root, params)
             isPanelVisible = true
-            root.post { root.requestFocus() }
         } catch (e: Exception) {
-            bubbleView?.visibility = View.VISIBLE
             Toast.makeText(this, "Panel hiba: ${e.message}", Toast.LENGTH_LONG).show()
             e.printStackTrace()
         }
@@ -197,7 +195,7 @@ class OverlayService : Service() {
         panelView = null
         panelBinding = null
         isPanelVisible = false
-        bubbleView?.visibility = View.VISIBLE
+        // Bubble stays – do not stopSelf()
     }
 
     private fun pasteFenFromClipboard() {
@@ -239,7 +237,7 @@ class OverlayService : Service() {
                 }
                 panelBinding?.tvResult?.text = result.moveText
                 panelBinding?.tvEval?.text = result.evalText
-                panelBinding?.tvHint?.text = "Kész. Másolj új FEN-t, majd Analyze."
+                panelBinding?.tvHint?.text = "Te: legjobb lépés felül · ellenfél esélyek alább"
             } catch (e: Exception) {
                 panelBinding?.tvResult?.text = "Hiba"
                 panelBinding?.tvEval?.text = e.message
