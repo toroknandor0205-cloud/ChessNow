@@ -17,7 +17,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:text="Másold a FEN-t a vágólapra, majd nyomj Analyze-t."
+        android:text="Nyiss egy állást START pozícióban, majd Learn."
         android:textColor="#E0E0E0"
         android:textSize="13sp" />
 
@@ -57,7 +57,7 @@
             <Button
                 android:id="@+id/btnAnalyze"
                 style="@style/OverlayPill"
-                android:text="Analyze" />
+                android:text="Learn" />
 
             <Button
                 android:id="@+id/btnPaste"
