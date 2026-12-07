@@ -31,7 +31,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="chess_analysis_overlay" />
+                android:value="Floating chess analysis overlay for learning" />
         </service>
     </application>
 </manifest>
