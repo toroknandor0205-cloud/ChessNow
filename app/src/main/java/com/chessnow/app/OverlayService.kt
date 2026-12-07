@@ -1,16 +1,26 @@
 package com.chessnow.app
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -34,14 +44,21 @@ class OverlayService : Service() {
     private var bubbleView: View? = null
     private var panelView: View? = null
     private var panelBinding: OverlayPanelBinding? = null
+    private var arrowView: ArrowOverlayView? = null
     private var isPanelVisible = false
 
     private var currentFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     private var flipped = false
     private var whiteToMove = true
+    private var lastBoardRect: Rect? = null
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
 
     private val serviceJob = Job()
     private val scope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var bubbleX = 0
     private var bubbleY = 0
@@ -74,8 +91,88 @@ class OverlayService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+
+        if (intent?.action == ACTION_PROJECTION_RESULT) {
+            val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            val data = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            }
+            if (code == Activity.RESULT_OK && data != null) {
+                setupProjection(code, data)
+                Toast.makeText(this, "Képernyő engedély OK – nyomj Learn-t", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Képernyő engedély elutasítva", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         if (bubbleView == null) showBubble()
         return START_STICKY
+    }
+
+    private fun setupProjection(resultCode: Int, data: Intent) {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjection?.stop()
+        mediaProjection = mpm.getMediaProjection(resultCode, data)
+        mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                teardownCapture()
+            }
+        }, mainHandler)
+    }
+
+    private fun ensureProjectionOrRequest() {
+        if (mediaProjection != null) return
+        val i = Intent(this, CapturePermissionActivity::class.java)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(i)
+    }
+
+    private fun captureScreen(): Bitmap? {
+        val mp = mediaProjection ?: return null
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        val density = metrics.densityDpi
+
+        imageReader?.close()
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        virtualDisplay?.release()
+        virtualDisplay = mp.createVirtualDisplay(
+            "ChessNowCapture",
+            width, height, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface, null, mainHandler
+        )
+
+        // Wait briefly for a frame
+        Thread.sleep(120)
+        val image = imageReader?.acquireLatestImage() ?: return null
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * width
+            val bitmap = Bitmap.createBitmap(
+                width + rowPadding / pixelStride,
+                height,
+                Bitmap.Config.ARGB_8888
+            )
+            bitmap.copyPixelsFromBuffer(buffer)
+            return Bitmap.createBitmap(bitmap, 0, 0, width, height)
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun teardownCapture() {
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.close()
+        imageReader = null
     }
 
     private fun showBubble() {
@@ -137,6 +234,22 @@ class OverlayService : Service() {
         }
     }
 
+    private fun ensureArrowOverlay() {
+        if (arrowView != null) return
+        val v = ArrowOverlayView(this)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        windowManager.addView(v, params)
+        arrowView = v
+    }
+
     private fun togglePanel() {
         if (isPanelVisible) hidePanel() else showPanel()
     }
@@ -144,15 +257,18 @@ class OverlayService : Service() {
     private fun showPanel() {
         if (panelView != null) return
         try {
-            // Keep bubble visible – user can still drag it
             panelBinding = OverlayPanelBinding.inflate(LayoutInflater.from(this))
             val root = panelBinding!!.root
             panelView = root
 
-            panelBinding!!.btnAnalyze.setOnClickListener { analyzeCurrent() }
+            // Rename Analyze → Learn in UI text if needed
+            panelBinding!!.btnAnalyze.text = "Learn"
+            panelBinding!!.btnAnalyze.setOnClickListener { learnFromScreen() }
             panelBinding!!.btnPaste.setOnClickListener { pasteFenFromClipboard() }
             panelBinding!!.btnFlip.setOnClickListener {
                 flipped = !flipped
+                arrowView?.flipped = flipped
+                arrowView?.invalidate()
                 panelBinding!!.tvHint.text =
                     if (flipped) "Flip: ON (fekete alul)" else "Flip: OFF (fehér alul)"
             }
@@ -162,12 +278,11 @@ class OverlayService : Service() {
                 panelBinding!!.tvHint.text =
                     if (whiteToMove) "White to move" else "Black to move"
             }
-            // Stop = only hide the menu bar, keep floating bubble
             panelBinding!!.btnStop.setOnClickListener {
+                // Only hide menu; keep bubble + arrows
                 hidePanel()
             }
 
-            // FLAG_NOT_TOUCH_MODAL = touches OUTSIDE the bar go to chess.com / other apps
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -182,6 +297,8 @@ class OverlayService : Service() {
 
             windowManager.addView(root, params)
             isPanelVisible = true
+            panelBinding!!.tvHint.text =
+                "Nyisd a chess.com-ot (START állás), majd Learn."
         } catch (e: Exception) {
             Toast.makeText(this, "Panel hiba: ${e.message}", Toast.LENGTH_LONG).show()
             e.printStackTrace()
@@ -195,52 +312,90 @@ class OverlayService : Service() {
         panelView = null
         panelBinding = null
         isPanelVisible = false
-        // Bubble stays – do not stopSelf()
+    }
+
+    private fun learnFromScreen() {
+        if (mediaProjection == null) {
+            panelBinding?.tvHint?.text = "Képernyő engedély kell…"
+            ensureProjectionOrRequest()
+            return
+        }
+
+        panelBinding?.tvResult?.text = "Képernyő elemzése…"
+        panelBinding?.tvEval?.text = ""
+
+        scope.launch {
+            try {
+                val bmp = withContext(Dispatchers.IO) { captureScreen() }
+                if (bmp == null) {
+                    panelBinding?.tvResult?.text = "Nem sikerült a kép"
+                    panelBinding?.tvHint?.text = "Add meg újra a képernyő engedélyt (Learn)"
+                    mediaProjection = null
+                    ensureProjectionOrRequest()
+                    return@launch
+                }
+
+                val vision = withContext(Dispatchers.Default) {
+                    BoardVision.analyzeScreenshot(bmp, flipped)
+                }
+                if (vision == null) {
+                    panelBinding?.tvResult?.text = "Tábla nem található"
+                    panelBinding?.tvHint?.text = "Tedd középre a sakktáblát, majd Learn"
+                    return@launch
+                }
+
+                lastBoardRect = vision.board.bounds
+                var fen = vision.fen
+                fen = updateFenSide(fen, whiteToMove)
+                currentFen = fen
+
+                val result = withContext(Dispatchers.Default) {
+                    ChessEngine.analyze(fen)
+                }
+
+                panelBinding?.tvResult?.text = result.moveText
+                panelBinding?.tvEval?.text = result.evalText
+                panelBinding?.tvHint?.text = "Nyilak a táblán · Stop = menü elrejtése"
+
+                ensureArrowOverlay()
+                arrowView?.boardRect = vision.board.bounds
+                arrowView?.flipped = flipped
+                arrowView?.arrows = result.suggestions.map {
+                    ArrowHint(it.from, it.to, it.percent, it.primary)
+                }
+            } catch (e: Exception) {
+                panelBinding?.tvResult?.text = "Hiba"
+                panelBinding?.tvEval?.text = e.message
+                e.printStackTrace()
+            }
+        }
     }
 
     private fun pasteFenFromClipboard() {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = cm.primaryClip
         if (clip != null && clip.itemCount > 0) {
             val text = clip.getItemAt(0).coerceToText(this).toString().trim()
             if (text.contains("/")) {
                 currentFen = text
                 whiteToMove = !text.contains(" b ")
-                panelBinding?.tvHint?.text = "FEN beillesztve ✓"
-                Toast.makeText(this, "FEN beillesztve", Toast.LENGTH_SHORT).show()
+                panelBinding?.tvHint?.text = "FEN beillesztve ✓ – Analyze/Learn"
+                // still run engine + arrows if we have a board rect
+                scope.launch {
+                    val result = withContext(Dispatchers.Default) { ChessEngine.analyze(currentFen) }
+                    panelBinding?.tvResult?.text = result.moveText
+                    panelBinding?.tvEval?.text = result.evalText
+                    if (lastBoardRect != null) {
+                        ensureArrowOverlay()
+                        arrowView?.boardRect = lastBoardRect
+                        arrowView?.flipped = flipped
+                        arrowView?.arrows = result.suggestions.map {
+                            ArrowHint(it.from, it.to, it.percent, it.primary)
+                        }
+                    }
+                }
             } else {
                 Toast.makeText(this, "A vágólapon nincs FEN", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            Toast.makeText(this, "Üres a vágólap", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun analyzeCurrent() {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip
-        if (clip != null && clip.itemCount > 0) {
-            val text = clip.getItemAt(0).coerceToText(this).toString().trim()
-            if (text.contains("/") && text.length > 15) {
-                currentFen = text
-            }
-        }
-
-        panelBinding?.tvResult?.text = "Elemzés…"
-        panelBinding?.tvEval?.text = ""
-
-        val fen = currentFen
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.Default) {
-                    ChessEngine.analyze(fen)
-                }
-                panelBinding?.tvResult?.text = result.moveText
-                panelBinding?.tvEval?.text = result.evalText
-                panelBinding?.tvHint?.text = "Te: legjobb lépés felül · ellenfél esélyek alább"
-            } catch (e: Exception) {
-                panelBinding?.tvResult?.text = "Hiba"
-                panelBinding?.tvEval?.text = e.message
             }
         }
     }
@@ -284,14 +439,20 @@ class OverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         hidePanel()
-        bubbleView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) {}
-        }
+        arrowView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
+        arrowView = null
+        bubbleView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         bubbleView = null
+        teardownCapture()
+        mediaProjection?.stop()
+        mediaProjection = null
         serviceJob.cancel()
     }
 
     companion object {
+        const val ACTION_PROJECTION_RESULT = "com.chessnow.app.PROJECTION_RESULT"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_RESULT_DATA = "resultData"
         private const val CHANNEL_ID = "chessnow_overlay"
         private const val NOTIFICATION_ID = 1001
     }
