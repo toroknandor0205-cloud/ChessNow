@@ -1,84 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/overlayRoot"
-    android:layout_width="300dp"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/overlay_background"
+    android:background="@drawable/overlay_bar_bg"
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="14dp">
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/tvHint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="ChessNow"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnClose"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:text="X"
-            android:textColor="@color/text_primary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <EditText
-        android:id="@+id/etFen"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/edittext_bg"
-        android:fontFamily="monospace"
-        android:hint="@string/fen_hint"
-        android:importantForAutofill="no"
-        android:inputType="textMultiLine|textNoSuggestions"
-        android:minLines="3"
-        android:padding="12dp"
-        android:textColor="@color/text_primary"
-        android:textColorHint="@color/text_secondary"
-        android:textSize="12sp" />
-
-    <Button
-        android:id="@+id/btnAnalyze"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="12dp"
-        android:background="@color/primary"
-        android:text="@string/analyze"
-        android:textAllCaps="false"
-        android:textColor="@color/on_primary"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        android:gravity="center"
+        android:text="Másold a FEN-t a vágólapra, majd nyomj Analyze-t."
+        android:textColor="#E0E0E0"
+        android:textSize="13sp" />
 
     <TextView
         android:id="@+id/tvResult"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
         android:fontFamily="monospace"
         android:text=""
-        android:textColor="@color/accent"
-        android:textSize="15sp"
+        android:textColor="#81C784"
+        android:textSize="14sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/tvEval"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:gravity="center"
+        android:text=""
+        android:textColor="#9E9E9E"
+        android:textSize="12sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnAnalyze"
+                style="@style/OverlayPill"
+                android:text="Analyze" />
+
+            <Button
+                android:id="@+id/btnPaste"
+                style="@style/OverlayPill"
+                android:text="Paste FEN" />
+
+            <Button
+                android:id="@+id/btnFlip"
+                style="@style/OverlayPill"
+                android:text="Flip" />
+
+            <Button
+                android:id="@+id/btnTurn"
+                style="@style/OverlayPill"
+                android:text="Turn" />
+
+            <Button
+                android:id="@+id/btnStop"
+                style="@style/OverlayPill"
+                android:text="Stop" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <EditText
+        android:id="@+id/etFen"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        android:inputType="textMultiLine" />
 </LinearLayout>
