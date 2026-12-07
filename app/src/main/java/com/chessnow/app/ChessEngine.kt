@@ -1,14 +1,20 @@
 package com.chessnow.app
 
-/**
- * Lightweight pure-Kotlin chess helper for ChessNow.
- * Returns top candidate moves with relative percentages (softmax-style from scores).
- */
 object ChessEngine {
+
+    data class MoveSuggestion(
+        val from: Int,
+        val to: Int,
+        val san: String,
+        val uci: String,
+        val percent: Int,
+        val primary: Boolean
+    )
 
     data class AnalysisResult(
         val moveText: String,
-        val evalText: String
+        val evalText: String,
+        val suggestions: List<MoveSuggestion> = emptyList()
     )
 
     private val pieceValues = mapOf(
@@ -24,30 +30,34 @@ object ChessEngine {
                 val status = if (board.isInCheck()) "Sakkmat" else "Patt"
                 AnalysisResult(status, "Nincs legális lépés")
             } else {
-                val scored = moves.map { move ->
-                    move to scoreMove(board, move)
-                }.sortedByDescending { it.second }
-
+                val scored = moves.map { it to scoreMove(board, it) }.sortedByDescending { it.second }
                 val top = scored.take(3)
                 val weights = top.map { kotlin.math.exp(it.second / 200.0) }
                 val sum = weights.sum().coerceAtLeast(1e-9)
                 val percents = weights.map { (it / sum * 100).toInt().coerceIn(1, 99) }
 
-                val lines = top.mapIndexed { i, (move, _) ->
-                    val san = move.toSanApprox(board)
-                    val uci = move.toUci()
-                    val pct = percents[i]
-                    if (i == 0) "▶ $san ($uci)  $pct%"
-                    else "· $san ($uci)  $pct%"
+                val suggestions = top.mapIndexed { i, (move, _) ->
+                    MoveSuggestion(
+                        from = move.from,
+                        to = move.to,
+                        san = move.toSanApprox(board),
+                        uci = move.toUci(),
+                        percent = percents[i],
+                        primary = i == 0
+                    )
                 }
 
+                val lines = suggestions.map { s ->
+                    if (s.primary) "▶ ${s.san}  ${s.percent}%" else "· ${s.san}  ${s.percent}%"
+                }
                 val side = if (board.whiteToMove) "Fehér" else "Fekete"
                 val evalCp = board.materialEval() / 100.0
                 val sign = if (evalCp >= 0) "+" else ""
 
                 AnalysisResult(
                     moveText = lines.joinToString("\n"),
-                    evalText = "$side lép · Eval $sign${"%.1f".format(evalCp)} · ${moves.size} legális"
+                    evalText = "$side lép · Eval $sign${"%.1f".format(evalCp)}",
+                    suggestions = suggestions
                 )
             }
         } catch (e: Exception) {
@@ -68,7 +78,6 @@ object ChessEngine {
         if (fromPiece == 'N' || fromPiece == 'n' || fromPiece == 'B' || fromPiece == 'b') {
             if (rank in 2..5) score += 15
         }
-        // slight randomness tie-break avoided – pure score
         return score
     }
 
@@ -82,9 +91,7 @@ object ChessEngine {
 
         fun materialEval(): Int {
             var total = 0
-            for (p in squares) {
-                if (p != null) total += pieceValues[p] ?: 0
-            }
+            for (p in squares) if (p != null) total += pieceValues[p] ?: 0
             return total
         }
 
@@ -151,8 +158,7 @@ object ChessEngine {
         }
 
         fun generateLegalMoves(): List<Move> {
-            val pseudo = generatePseudoLegal()
-            return pseudo.filter { move ->
+            return generatePseudoLegal().filter { move ->
                 val copy = this.copy()
                 copy.makeMove(move)
                 !copy.isInCheckOpposite()
@@ -194,20 +200,16 @@ object ChessEngine {
             val promoRank = if (white) 7 else 0
             val rank = sq / 8
             val file = sq % 8
-
             val one = sq + dir * 8
             if (one in 0..63 && squares[one] == null) {
                 if (one / 8 == promoRank) {
-                    for (promo in listOf('Q', 'R', 'B', 'N')) {
+                    for (promo in listOf('Q', 'R', 'B', 'N'))
                         moves.add(Move(sq, one, if (white) promo else promo.lowercaseChar()))
-                    }
                 } else {
                     moves.add(Move(sq, one))
                     if (rank == startRank) {
                         val two = sq + dir * 16
-                        if (two in 0..63 && squares[two] == null) {
-                            moves.add(Move(sq, two))
-                        }
+                        if (two in 0..63 && squares[two] == null) moves.add(Move(sq, two))
                     }
                 }
             }
@@ -217,24 +219,16 @@ object ChessEngine {
                     val target = squares[t]
                     if (target != null && isWhite(target) != white) {
                         if (t / 8 == promoRank) {
-                            for (promo in listOf('Q', 'R', 'B', 'N')) {
+                            for (promo in listOf('Q', 'R', 'B', 'N'))
                                 moves.add(Move(sq, t, if (white) promo else promo.lowercaseChar()))
-                            }
-                        } else {
-                            moves.add(Move(sq, t))
-                        }
-                    } else if (epSquare == t) {
-                        moves.add(Move(sq, t, isEp = true))
-                    }
+                        } else moves.add(Move(sq, t))
+                    } else if (epSquare == t) moves.add(Move(sq, t, isEp = true))
                 }
             }
         }
 
         private fun genKnight(sq: Int, moves: MutableList<Move>) {
-            val deltas = listOf(
-                1 to 2, 1 to -2, -1 to 2, -1 to -2,
-                2 to 1, 2 to -1, -2 to 1, -2 to -1
-            )
+            val deltas = listOf(1 to 2, 1 to -2, -1 to 2, -1 to -2, 2 to 1, 2 to -1, -2 to 1, -2 to -1)
             val file = sq % 8
             for ((df, dr) in deltas) {
                 val nf = file + df
@@ -242,9 +236,7 @@ object ChessEngine {
                 if (nf in 0..7 && nr in 0..7) {
                     val t = nf + nr * 8
                     val target = squares[t]
-                    if (target == null || isWhite(target) != whiteToMove) {
-                        moves.add(Move(sq, t))
-                    }
+                    if (target == null || isWhite(target) != whiteToMove) moves.add(Move(sq, t))
                 }
             }
         }
@@ -257,14 +249,12 @@ object ChessEngine {
                 while (f in 0..7 && r in 0..7) {
                     val t = f + r * 8
                     val target = squares[t]
-                    if (target == null) {
-                        moves.add(Move(sq, t))
-                    } else {
+                    if (target == null) moves.add(Move(sq, t))
+                    else {
                         if (isWhite(target) != whiteToMove) moves.add(Move(sq, t))
                         break
                     }
-                    f += df
-                    r += dr
+                    f += df; r += dr
                 }
             }
         }
@@ -278,25 +268,19 @@ object ChessEngine {
                 if (nf in 0..7 && nr in 0..7) {
                     val t = nf + nr * 8
                     val target = squares[t]
-                    if (target == null || isWhite(target) != whiteToMove) {
-                        moves.add(Move(sq, t))
-                    }
+                    if (target == null || isWhite(target) != whiteToMove) moves.add(Move(sq, t))
                 }
             }
             if (whiteToMove) {
-                if (castling.contains('K') && squares[5] == null && squares[6] == null) {
+                if (castling.contains('K') && squares[5] == null && squares[6] == null)
                     moves.add(Move(4, 6, isCastle = true))
-                }
-                if (castling.contains('Q') && squares[1] == null && squares[2] == null && squares[3] == null) {
+                if (castling.contains('Q') && squares[1] == null && squares[2] == null && squares[3] == null)
                     moves.add(Move(4, 2, isCastle = true))
-                }
             } else {
-                if (castling.contains('k') && squares[61] == null && squares[62] == null) {
+                if (castling.contains('k') && squares[61] == null && squares[62] == null)
                     moves.add(Move(60, 62, isCastle = true))
-                }
-                if (castling.contains('q') && squares[57] == null && squares[58] == null && squares[59] == null) {
+                if (castling.contains('q') && squares[57] == null && squares[58] == null && squares[59] == null)
                     moves.add(Move(60, 58, isCastle = true))
-                }
             }
         }
 
@@ -324,9 +308,8 @@ object ChessEngine {
             if (move.from == 56 || move.to == 56) castling = castling.replace("q", "")
             if (move.from == 63 || move.to == 63) castling = castling.replace("k", "")
             epSquare = null
-            if (piece.uppercaseChar() == 'P' && Math.abs(move.to - move.from) == 16) {
+            if (piece.uppercaseChar() == 'P' && Math.abs(move.to - move.from) == 16)
                 epSquare = (move.from + move.to) / 2
-            }
         }
 
         fun copy(): Board = Board(squares.copyOf(), whiteToMove, castling, epSquare)
@@ -381,7 +364,8 @@ object ChessEngine {
             val piece = board.pieceAt(from) ?: return toUci()
             val p = piece.uppercaseChar()
             if (p == 'P') {
-                return if (board.pieceAt(to) != null || isEp) "${'a' + from % 8}x${'a' + to % 8}${1 + to / 8}"
+                return if (board.pieceAt(to) != null || isEp)
+                    "${'a' + from % 8}x${'a' + to % 8}${1 + to / 8}"
                 else "${'a' + to % 8}${1 + to / 8}"
             }
             val capture = if (board.pieceAt(to) != null) "x" else ""
