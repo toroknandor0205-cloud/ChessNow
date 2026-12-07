@@ -5,16 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -36,117 +37,165 @@ class OverlayService : Service() {
     private val serviceJob = Job()
     private val scope = CoroutineScope(Dispatchers.Main + serviceJob)
 
-    private val paramsBubble = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = 40
-        y = 200
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+
+    private val paramsBubble by lazy {
+        WindowManager.LayoutParams(
+            dp(56),
+            dp(56),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(16)
+            y = dp(120)
+        }
     }
 
-    private val paramsPanel = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE,
-        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = 40
-        y = 280
+    private val paramsPanel by lazy {
+        WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(16)
+            y = dp(190)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Ensure foreground is started as early as possible
+        try {
+            createNotificationChannel()
+            startForeground(NOTIFICATION_ID, buildNotification())
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        if (bubbleView == null) {
+            showBubble()
+        }
+        return START_STICKY
+    }
+
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        showBubble()
     }
 
     private fun showBubble() {
         if (bubbleView != null) return
 
-        val bubble = ImageView(this).apply {
-            setImageResource(android.R.drawable.ic_menu_compass) // simple icon; replace later
-            setBackgroundResource(R.drawable.bubble_bg)
-            setPadding(24, 24, 24, 24)
-            setColorFilter(0xFFFFFFFF.toInt())
-            layoutParams = android.view.ViewGroup.LayoutParams(120, 120)
-        }
-
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-
-        bubble.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = paramsBubble.x
-                    initialY = paramsBubble.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    paramsBubble.x = initialX + (event.rawX - initialTouchX).toInt()
-                    paramsBubble.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager.updateViewLayout(bubbleView, paramsBubble)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val dx = Math.abs(event.rawX - initialTouchX)
-                    val dy = Math.abs(event.rawY - initialTouchY)
-                    if (dx < 10 && dy < 10) {
-                        togglePanel()
-                    }
-                    true
-                }
-                else -> false
+        try {
+            val size = dp(56)
+            val container = FrameLayout(this).apply {
+                layoutParams = FrameLayout.LayoutParams(size, size)
             }
-        }
 
-        bubbleView = bubble
-        windowManager.addView(bubble, paramsBubble)
+            val bubble = ImageView(this).apply {
+                setImageResource(android.R.drawable.ic_menu_compass)
+                setBackgroundResource(R.drawable.bubble_bg)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setColorFilter(0xFFFFFFFF.toInt())
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }
+            container.addView(bubble, FrameLayout.LayoutParams(size, size))
+
+            var initialX = 0
+            var initialY = 0
+            var initialTouchX = 0f
+            var initialTouchY = 0f
+            var moved = false
+
+            container.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = paramsBubble.x
+                        initialY = paramsBubble.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true
+                        paramsBubble.x = initialX + dx
+                        paramsBubble.y = initialY + dy
+                        try {
+                            windowManager.updateViewLayout(bubbleView, paramsBubble)
+                        } catch (_: Exception) {}
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            togglePanel()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            bubbleView = container
+            windowManager.addView(container, paramsBubble)
+            Toast.makeText(this, "ChessNow bubble is on screen", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
+            e.printStackTrace()
+            stopSelf()
+        }
     }
 
     private fun togglePanel() {
-        if (isPanelVisible) {
-            hidePanel()
-        } else {
-            showPanel()
-        }
+        if (isPanelVisible) hidePanel() else showPanel()
     }
 
     private fun showPanel() {
         if (panelView != null) return
 
-        panelBinding = OverlayPanelBinding.inflate(LayoutInflater.from(this))
-        panelView = panelBinding!!.root
+        try {
+            panelBinding = OverlayPanelBinding.inflate(LayoutInflater.from(this))
+            panelView = panelBinding!!.root
 
-        panelBinding!!.btnClose.setOnClickListener { hidePanel() }
-        panelBinding!!.btnAnalyze.setOnClickListener { analyzeFen() }
+            panelBinding!!.btnClose.setOnClickListener { hidePanel() }
+            panelBinding!!.btnAnalyze.setOnClickListener { analyzeFen() }
 
-        // Pre-fill starting position for convenience
-        panelBinding!!.etFen.setText("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+            // Starting position as default
+            panelBinding!!.etFen.setText("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
 
-        windowManager.addView(panelView, paramsPanel)
-        isPanelVisible = true
+            // Place panel near the bubble
+            paramsPanel.x = paramsBubble.x
+            paramsPanel.y = paramsBubble.y + dp(70)
+
+            windowManager.addView(panelView, paramsPanel)
+            isPanelVisible = true
+        } catch (e: Exception) {
+            Toast.makeText(this, "Panel error: ${e.message}", Toast.LENGTH_LONG).show()
+            e.printStackTrace()
+        }
     }
 
     private fun hidePanel() {
@@ -171,11 +220,16 @@ class OverlayService : Service() {
         panelBinding?.tvEval?.text = ""
 
         scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                ChessEngine.analyze(fen)
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    ChessEngine.analyze(fen)
+                }
+                panelBinding?.tvResult?.text = result.moveText
+                panelBinding?.tvEval?.text = result.evalText
+            } catch (e: Exception) {
+                panelBinding?.tvResult?.text = "Error"
+                panelBinding?.tvEval?.text = e.message
             }
-            panelBinding?.tvResult?.text = result.moveText
-            panelBinding?.tvEval?.text = result.evalText
         }
     }
 
@@ -185,7 +239,10 @@ class OverlayService : Service() {
                 CHANNEL_ID,
                 getString(R.string.notification_channel),
                 NotificationManager.IMPORTANCE_LOW
-            )
+            ).apply {
+                description = "Keeps the ChessNow overlay running"
+                setShowBadge(false)
+            }
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
         }
@@ -203,6 +260,7 @@ class OverlayService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(pending)
             .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
 
