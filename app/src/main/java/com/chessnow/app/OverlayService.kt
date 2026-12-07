@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
@@ -34,61 +36,36 @@ class OverlayService : Service() {
     private var panelBinding: OverlayPanelBinding? = null
     private var isPanelVisible = false
 
+    private var currentFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    private var flipped = false
+    private var whiteToMove = true
+
     private val serviceJob = Job()
     private val scope = CoroutineScope(Dispatchers.Main + serviceJob)
 
+    private var bubbleX = 0
+    private var bubbleY = 0
+
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics
         ).toInt()
 
-    private fun bubbleParams(): WindowManager.LayoutParams {
-        return WindowManager.LayoutParams(
-            dp(56),
-            dp(56),
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(120)
-        }
-    }
-
-    private fun panelParams(): WindowManager.LayoutParams {
-        // NO FLAG_NOT_FOCUSABLE → buttons and EditText receive touches
-        return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(190)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        }
-    }
-
-    private fun overlayType(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+    private fun overlayType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
-    }
-
-    private var currentBubbleParams: WindowManager.LayoutParams? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        bubbleX = dp(16)
+        bubbleY = dp(120)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
@@ -97,24 +74,25 @@ class OverlayService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        if (bubbleView == null) {
-            showBubble()
-        }
+        if (bubbleView == null) showBubble()
         return START_STICKY
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     }
 
     private fun showBubble() {
         if (bubbleView != null) return
-
         try {
             val size = dp(56)
-            val params = bubbleParams()
-            currentBubbleParams = params
+            val params = WindowManager.LayoutParams(
+                size, size, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = bubbleX
+                y = bubbleY
+            }
 
             val container = FrameLayout(this)
             val bubble = ImageView(this).apply {
@@ -126,32 +104,21 @@ class OverlayService : Service() {
             }
             container.addView(bubble, FrameLayout.LayoutParams(size, size))
 
-            var initialX = 0
-            var initialY = 0
-            var initialTouchX = 0f
-            var initialTouchY = 0f
-            var moved = false
-
-            container.setOnTouchListener { _, event ->
-                val p = currentBubbleParams ?: return@setOnTouchListener false
-                when (event.action) {
+            var ix = 0; var iy = 0; var itx = 0f; var ity = 0f; var moved = false
+            container.setOnTouchListener { _, e ->
+                when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        initialX = p.x
-                        initialY = p.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        moved = false
-                        true
+                        ix = params.x; iy = params.y
+                        itx = e.rawX; ity = e.rawY
+                        moved = false; true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
+                        val dx = (e.rawX - itx).toInt()
+                        val dy = (e.rawY - ity).toInt()
                         if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) moved = true
-                        p.x = initialX + dx
-                        p.y = initialY + dy
-                        try {
-                            windowManager.updateViewLayout(bubbleView, p)
-                        } catch (_: Exception) {}
+                        params.x = ix + dx; params.y = iy + dy
+                        bubbleX = params.x; bubbleY = params.y
+                        try { windowManager.updateViewLayout(bubbleView, params) } catch (_: Exception) {}
                         true
                     }
                     MotionEvent.ACTION_UP -> {
@@ -164,10 +131,8 @@ class OverlayService : Service() {
 
             bubbleView = container
             windowManager.addView(container, params)
-            Toast.makeText(this, "Buborék megjelent – koppints rá", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Overlay hiba: ${e.message}", Toast.LENGTH_LONG).show()
-            e.printStackTrace()
             stopSelf()
         }
     }
@@ -178,45 +143,46 @@ class OverlayService : Service() {
 
     private fun showPanel() {
         if (panelView != null) return
-
         try {
-            // Hide bubble while panel is open so it doesn't steal touches
             bubbleView?.visibility = View.GONE
 
             panelBinding = OverlayPanelBinding.inflate(LayoutInflater.from(this))
             val root = panelBinding!!.root
             panelView = root
 
-            // Explicitly enable clicking
-            panelBinding!!.btnClose.isClickable = true
-            panelBinding!!.btnClose.isFocusable = true
-            panelBinding!!.btnAnalyze.isClickable = true
-            panelBinding!!.btnAnalyze.isFocusable = true
-
-            panelBinding!!.btnClose.setOnClickListener {
+            panelBinding!!.btnAnalyze.setOnClickListener { analyzeCurrent() }
+            panelBinding!!.btnPaste.setOnClickListener { pasteFenFromClipboard() }
+            panelBinding!!.btnFlip.setOnClickListener {
+                flipped = !flipped
+                panelBinding!!.tvHint.text =
+                    if (flipped) "Flip: ON (fekete alul)" else "Flip: OFF (fehér alul)"
+            }
+            panelBinding!!.btnTurn.setOnClickListener {
+                whiteToMove = !whiteToMove
+                currentFen = updateFenSide(currentFen, whiteToMove)
+                panelBinding!!.tvHint.text =
+                    if (whiteToMove) "White to move" else "Black to move"
+            }
+            panelBinding!!.btnStop.setOnClickListener {
                 hidePanel()
-            }
-            panelBinding!!.btnAnalyze.setOnClickListener {
-                analyzeFen()
+                stopSelf()
             }
 
-            panelBinding!!.etFen.setText("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
-
-            val params = panelParams()
-            val bp = currentBubbleParams
-            if (bp != null) {
-                params.x = bp.x
-                params.y = bp.y + dp(8)
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = dp(24)
             }
 
             windowManager.addView(root, params)
             isPanelVisible = true
-
-            // Force focus so buttons work
-            root.post {
-                root.requestFocus()
-                panelBinding?.btnAnalyze?.requestFocus()
-            }
+            root.post { root.requestFocus() }
         } catch (e: Exception) {
             bubbleView?.visibility = View.VISIBLE
             Toast.makeText(this, "Panel hiba: ${e.message}", Toast.LENGTH_LONG).show()
@@ -226,9 +192,7 @@ class OverlayService : Service() {
 
     private fun hidePanel() {
         panelView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Exception) {}
+            try { windowManager.removeView(it) } catch (_: Exception) {}
         }
         panelView = null
         panelBinding = null
@@ -236,16 +200,38 @@ class OverlayService : Service() {
         bubbleView?.visibility = View.VISIBLE
     }
 
-    private fun analyzeFen() {
-        val fen = panelBinding?.etFen?.text?.toString()?.trim().orEmpty()
-        if (fen.isEmpty()) {
-            Toast.makeText(this, "Illeszd be a FEN-t", Toast.LENGTH_SHORT).show()
-            return
+    private fun pasteFenFromClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            val text = clip.getItemAt(0).coerceToText(this).toString().trim()
+            if (text.contains("/")) {
+                currentFen = text
+                whiteToMove = !text.contains(" b ")
+                panelBinding?.tvHint?.text = "FEN beillesztve ✓"
+                Toast.makeText(this, "FEN beillesztve", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "A vágólapon nincs FEN", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "Üres a vágólap", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun analyzeCurrent() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            val text = clip.getItemAt(0).coerceToText(this).toString().trim()
+            if (text.contains("/") && text.length > 15) {
+                currentFen = text
+            }
         }
 
         panelBinding?.tvResult?.text = "Elemzés…"
         panelBinding?.tvEval?.text = ""
 
+        val fen = currentFen
         scope.launch {
             try {
                 val result = withContext(Dispatchers.Default) {
@@ -253,11 +239,21 @@ class OverlayService : Service() {
                 }
                 panelBinding?.tvResult?.text = result.moveText
                 panelBinding?.tvEval?.text = result.evalText
+                panelBinding?.tvHint?.text = "Kész. Másolj új FEN-t, majd Analyze."
             } catch (e: Exception) {
                 panelBinding?.tvResult?.text = "Hiba"
                 panelBinding?.tvEval?.text = e.message
             }
         }
+    }
+
+    private fun updateFenSide(fen: String, white: Boolean): String {
+        val parts = fen.trim().split("\\s+".toRegex()).toMutableList()
+        if (parts.size >= 2) {
+            parts[1] = if (white) "w" else "b"
+            return parts.joinToString(" ")
+        }
+        return fen
     }
 
     private fun createNotificationChannel() {
@@ -266,10 +262,7 @@ class OverlayService : Service() {
                 CHANNEL_ID,
                 getString(R.string.notification_channel),
                 NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps the ChessNow overlay running"
-                setShowBadge(false)
-            }
+            )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -294,9 +287,7 @@ class OverlayService : Service() {
         super.onDestroy()
         hidePanel()
         bubbleView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Exception) {}
+            try { windowManager.removeView(it) } catch (_: Exception) {}
         }
         bubbleView = null
         serviceJob.cancel()
