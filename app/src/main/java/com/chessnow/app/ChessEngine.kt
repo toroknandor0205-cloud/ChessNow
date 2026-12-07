@@ -1,0 +1,403 @@
+package com.chessnow.app
+
+/**
+ * Lightweight pure-Kotlin chess helper for ChessNow.
+ * Parses FEN, generates pseudo-legal moves, filters legal, and selects a move
+ * using material evaluation + simple capture preference. Not Stockfish-strength;
+ * intended for learning and quick suggestions on known positions.
+ */
+object ChessEngine {
+
+    data class AnalysisResult(
+        val moveText: String,
+        val evalText: String
+    )
+
+    private val pieceValues = mapOf(
+        'P' to 100, 'N' to 320, 'B' to 330, 'R' to 500, 'Q' to 900, 'K' to 20000,
+        'p' to -100, 'n' to -320, 'b' to -330, 'r' to -500, 'q' to -900, 'k' to -20000
+    )
+
+    fun analyze(fen: String): AnalysisResult {
+        return try {
+            val board = Board.fromFen(fen)
+            val moves = board.generateLegalMoves()
+            if (moves.isEmpty()) {
+                val status = if (board.isInCheck()) "Checkmate" else "Stalemate"
+                AnalysisResult(status, "No legal moves")
+            } else {
+                // Score moves: prefer captures, then central, then material gain
+                val scored = moves.map { move ->
+                    val score = scoreMove(board, move)
+                    move to score
+                }.sortedByDescending { it.second }
+
+                val best = scored.first()
+                val uci = best.first.toUci()
+                val san = best.first.toSanApprox(board)
+                val evalCp = board.materialEval() / 100.0
+                val side = if (board.whiteToMove) "White" else "Black"
+
+                AnalysisResult(
+                    moveText = "Best: $san  ($uci)",
+                    evalText = "Eval ≈ ${"%.1f".format(evalCp)} · $side to move · ${moves.size} legal"
+                )
+            }
+        } catch (e: Exception) {
+            AnalysisResult("Invalid FEN", e.message ?: "Parse error")
+        }
+    }
+
+    private fun scoreMove(board: Board, move: Move): Int {
+        var score = 0
+        val target = board.pieceAt(move.to)
+        if (target != null) {
+            // MVV-LVA style
+            score += 1000 + (pieceValues[target] ?: 0).let { if (it < 0) -it else it }
+        }
+        // Center preference
+        val file = move.to % 8
+        val rank = move.to / 8
+        if (file in 2..5 && rank in 2..5) score += 30
+        // Development for knights/bishops
+        val fromPiece = board.pieceAt(move.from)
+        if (fromPiece == 'N' || fromPiece == 'n' || fromPiece == 'B' || fromPiece == 'b') {
+            if (rank in 2..5) score += 15
+        }
+        return score
+    }
+
+    // --- Board model ---
+
+    class Board(
+        val squares: Array<Char?>, // 64, null = empty, uppercase white
+        var whiteToMove: Boolean,
+        var castling: String,
+        var epSquare: Int? // 0-63 or null
+    ) {
+        fun pieceAt(sq: Int): Char? = if (sq in 0..63) squares[sq] else null
+
+        fun materialEval(): Int {
+            var total = 0
+            for (p in squares) {
+                if (p != null) total += pieceValues[p] ?: 0
+            }
+            return total
+        }
+
+        fun isInCheck(): Boolean {
+            val king = if (whiteToMove) 'K' else 'k'
+            val kingSq = squares.indexOf(king)
+            if (kingSq < 0) return false
+            return isSquareAttacked(kingSq, !whiteToMove)
+        }
+
+        fun isSquareAttacked(sq: Int, byWhite: Boolean): Boolean {
+            // Simplified: check pawn, knight, king, sliding attacks
+            val directions = listOf(
+                // knight
+                Pair(1, 2), Pair(1, -2), Pair(-1, 2), Pair(-1, -2),
+                Pair(2, 1), Pair(2, -1), Pair(-2, 1), Pair(-2, -1)
+            )
+            for ((df, dr) in directions) {
+                val t = sq + df + dr * 8
+                if (t in 0..63 && Math.abs((t % 8) - (sq % 8)) == Math.abs(df)) {
+                    val p = squares[t]
+                    if (p != null && isWhite(p) == byWhite && (p == 'N' || p == 'n')) return true
+                }
+            }
+            // King adjacent
+            for (dr in -1..1) for (df in -1..1) {
+                if (dr == 0 && df == 0) continue
+                val t = sq + df + dr * 8
+                if (t in 0..63 && Math.abs((t % 8) - (sq % 8)) <= 1) {
+                    val p = squares[t]
+                    if (p != null && isWhite(p) == byWhite && (p == 'K' || p == 'k')) return true
+                }
+            }
+            // Pawns
+            val pawnDir = if (byWhite) -1 else 1
+            for (df in listOf(-1, 1)) {
+                val t = sq + df + pawnDir * 8
+                if (t in 0..63 && Math.abs((t % 8) - (sq % 8)) == 1) {
+                    val p = squares[t]
+                    if (p != null && isWhite(p) == byWhite && (p == 'P' || p == 'p')) return true
+                }
+            }
+            // Sliding (R, B, Q)
+            val rayDirs = listOf(
+                Pair(0, 1), Pair(0, -1), Pair(1, 0), Pair(-1, 0),
+                Pair(1, 1), Pair(1, -1), Pair(-1, 1), Pair(-1, -1)
+            )
+            for ((df, dr) in rayDirs) {
+                var f = sq % 8 + df
+                var r = sq / 8 + dr
+                while (f in 0..7 && r in 0..7) {
+                    val t = f + r * 8
+                    val p = squares[t]
+                    if (p != null) {
+                        val white = isWhite(p)
+                        if (white == byWhite) {
+                            val isRookLike = p == 'R' || p == 'r' || p == 'Q' || p == 'q'
+                            val isBishopLike = p == 'B' || p == 'b' || p == 'Q' || p == 'q'
+                            val orth = df == 0 || dr == 0
+                            if ((orth && isRookLike) || (!orth && isBishopLike)) return true
+                        }
+                        break
+                    }
+                    f += df
+                    r += dr
+                }
+            }
+            return false
+        }
+
+        fun generateLegalMoves(): List<Move> {
+            val pseudo = generatePseudoLegal()
+            return pseudo.filter { move ->
+                val copy = this.copy()
+                copy.makeMove(move)
+                !copy.isInCheckOpposite() // after move, own king must not be in check
+            }
+        }
+
+        private fun isInCheckOpposite(): Boolean {
+            // After we moved, the side to move is the opponent; check if our king is attacked
+            val ourWhite = !whiteToMove
+            val king = if (ourWhite) 'K' else 'k'
+            val kingSq = squares.indexOf(king)
+            if (kingSq < 0) return true
+            return isSquareAttacked(kingSq, !ourWhite)
+        }
+
+        private fun generatePseudoLegal(): List<Move> {
+            val moves = mutableListOf<Move>()
+            for (sq in 0..63) {
+                val p = squares[sq] ?: continue
+                if (isWhite(p) != whiteToMove) continue
+                when (p.uppercaseChar()) {
+                    'P' -> genPawn(sq, p, moves)
+                    'N' -> genKnight(sq, moves)
+                    'B' -> genSliding(sq, listOf(Pair(1,1),Pair(1,-1),Pair(-1,1),Pair(-1,-1)), moves)
+                    'R' -> genSliding(sq, listOf(Pair(0,1),Pair(0,-1),Pair(1,0),Pair(-1,0)), moves)
+                    'Q' -> genSliding(sq, listOf(
+                        Pair(0,1),Pair(0,-1),Pair(1,0),Pair(-1,0),
+                        Pair(1,1),Pair(1,-1),Pair(-1,1),Pair(-1,-1)
+                    ), moves)
+                    'K' -> genKing(sq, moves)
+                }
+            }
+            return moves
+        }
+
+        private fun genPawn(sq: Int, p: Char, moves: MutableList<Move>) {
+            val white = isWhite(p)
+            val dir = if (white) 1 else -1
+            val startRank = if (white) 1 else 6
+            val promoRank = if (white) 7 else 0
+            val rank = sq / 8
+            val file = sq % 8
+
+            // Single push
+            val one = sq + dir * 8
+            if (one in 0..63 && squares[one] == null) {
+                if (one / 8 == promoRank) {
+                    for (promo in listOf('Q', 'R', 'B', 'N')) {
+                        moves.add(Move(sq, one, if (white) promo else promo.lowercaseChar()))
+                    }
+                } else {
+                    moves.add(Move(sq, one))
+                    // Double
+                    if (rank == startRank) {
+                        val two = sq + dir * 16
+                        if (two in 0..63 && squares[two] == null) {
+                            moves.add(Move(sq, two))
+                        }
+                    }
+                }
+            }
+            // Captures
+            for (df in listOf(-1, 1)) {
+                val t = sq + df + dir * 8
+                if (t in 0..63 && Math.abs((t % 8) - file) == 1) {
+                    val target = squares[t]
+                    if (target != null && isWhite(target) != white) {
+                        if (t / 8 == promoRank) {
+                            for (promo in listOf('Q', 'R', 'B', 'N')) {
+                                moves.add(Move(sq, t, if (white) promo else promo.lowercaseChar()))
+                            }
+                        } else {
+                            moves.add(Move(sq, t))
+                        }
+                    } else if (epSquare == t) {
+                        moves.add(Move(sq, t, isEp = true))
+                    }
+                }
+            }
+        }
+
+        private fun genKnight(sq: Int, moves: MutableList<Move>) {
+            val deltas = listOf(
+                1 to 2, 1 to -2, -1 to 2, -1 to -2,
+                2 to 1, 2 to -1, -2 to 1, -2 to -1
+            )
+            val file = sq % 8
+            for ((df, dr) in deltas) {
+                val nf = file + df
+                val nr = sq / 8 + dr
+                if (nf in 0..7 && nr in 0..7) {
+                    val t = nf + nr * 8
+                    val target = squares[t]
+                    if (target == null || isWhite(target) != whiteToMove) {
+                        moves.add(Move(sq, t))
+                    }
+                }
+            }
+        }
+
+        private fun genSliding(sq: Int, dirs: List<Pair<Int, Int>>, moves: MutableList<Move>) {
+            val file = sq % 8
+            for ((df, dr) in dirs) {
+                var f = file + df
+                var r = sq / 8 + dr
+                while (f in 0..7 && r in 0..7) {
+                    val t = f + r * 8
+                    val target = squares[t]
+                    if (target == null) {
+                        moves.add(Move(sq, t))
+                    } else {
+                        if (isWhite(target) != whiteToMove) moves.add(Move(sq, t))
+                        break
+                    }
+                    f += df
+                    r += dr
+                }
+            }
+        }
+
+        private fun genKing(sq: Int, moves: MutableList<Move>) {
+            val file = sq % 8
+            for (dr in -1..1) for (df in -1..1) {
+                if (dr == 0 && df == 0) continue
+                val nf = file + df
+                val nr = sq / 8 + dr
+                if (nf in 0..7 && nr in 0..7) {
+                    val t = nf + nr * 8
+                    val target = squares[t]
+                    if (target == null || isWhite(target) != whiteToMove) {
+                        moves.add(Move(sq, t))
+                    }
+                }
+            }
+            // Castling simplified (no check/pass-through validation for brevity; filter later)
+            if (whiteToMove) {
+                if (castling.contains('K') && squares[5] == null && squares[6] == null) {
+                    moves.add(Move(4, 6, isCastle = true))
+                }
+                if (castling.contains('Q') && squares[1] == null && squares[2] == null && squares[3] == null) {
+                    moves.add(Move(4, 2, isCastle = true))
+                }
+            } else {
+                if (castling.contains('k') && squares[61] == null && squares[62] == null) {
+                    moves.add(Move(60, 62, isCastle = true))
+                }
+                if (castling.contains('q') && squares[57] == null && squares[58] == null && squares[59] == null) {
+                    moves.add(Move(60, 58, isCastle = true))
+                }
+            }
+        }
+
+        fun makeMove(move: Move) {
+            val piece = squares[move.from]!!
+            squares[move.from] = null
+            if (move.isEp) {
+                val capSq = if (whiteToMove) move.to - 8 else move.to + 8
+                squares[capSq] = null
+            }
+            if (move.isCastle) {
+                when (move.to) {
+                    6 -> { squares[5] = 'R'; squares[7] = null }
+                    2 -> { squares[3] = 'R'; squares[0] = null }
+                    62 -> { squares[61] = 'r'; squares[63] = null }
+                    58 -> { squares[59] = 'r'; squares[56] = null }
+                }
+            }
+            squares[move.to] = move.promotion ?: piece
+            whiteToMove = !whiteToMove
+            // crude castling rights update
+            if (piece == 'K' || move.from == 4) castling = castling.replace("K", "").replace("Q", "")
+            if (piece == 'k' || move.from == 60) castling = castling.replace("k", "").replace("q", "")
+            if (move.from == 0 || move.to == 0) castling = castling.replace("Q", "")
+            if (move.from == 7 || move.to == 7) castling = castling.replace("K", "")
+            if (move.from == 56 || move.to == 56) castling = castling.replace("q", "")
+            if (move.from == 63 || move.to == 63) castling = castling.replace("k", "")
+            epSquare = null
+            if (piece.uppercaseChar() == 'P' && Math.abs(move.to - move.from) == 16) {
+                epSquare = (move.from + move.to) / 2
+            }
+        }
+
+        fun copy(): Board {
+            return Board(squares.copyOf(), whiteToMove, castling, epSquare)
+        }
+
+        companion object {
+            fun fromFen(fen: String): Board {
+                val parts = fen.trim().split("\\s+".toRegex())
+                if (parts.isEmpty()) throw IllegalArgumentException("Empty FEN")
+                val boardPart = parts[0]
+                val squares = arrayOfNulls<Char>(64)
+                var rank = 7
+                var file = 0
+                for (c in boardPart) {
+                    when {
+                        c == '/' -> { rank--; file = 0 }
+                        c.isDigit() -> file += c.digitToInt()
+                        else -> {
+                            if (file > 7 || rank < 0) throw IllegalArgumentException("Bad FEN board")
+                            squares[file + rank * 8] = c
+                            file++
+                        }
+                    }
+                }
+                val white = parts.getOrNull(1) != "b"
+                val castling = parts.getOrNull(2) ?: "-"
+                val ep = parts.getOrNull(3)
+                val epSq = if (ep == null || ep == "-") null else {
+                    val f = ep[0] - 'a'
+                    val r = ep[1] - '1'
+                    f + r * 8
+                }
+                return Board(squares, white, if (castling == "-") "" else castling, epSq)
+            }
+        }
+    }
+
+    data class Move(
+        val from: Int,
+        val to: Int,
+        val promotion: Char? = null,
+        val isEp: Boolean = false,
+        val isCastle: Boolean = false
+    ) {
+        fun toUci(): String {
+            val f = "${'a' + from % 8}${1 + from / 8}"
+            val t = "${'a' + to % 8}${1 + to / 8}"
+            val promo = promotion?.lowercaseChar()?.toString() ?: ""
+            return f + t + promo
+        }
+
+        fun toSanApprox(board: Board): String {
+            val piece = board.pieceAt(from) ?: return toUci()
+            val p = piece.uppercaseChar()
+            if (p == 'P') {
+                return if (board.pieceAt(to) != null || isEp) "${'a' + from % 8}x${'a' + to % 8}${1 + to / 8}"
+                else "${'a' + to % 8}${1 + to / 8}"
+            }
+            val capture = if (board.pieceAt(to) != null) "x" else ""
+            return "$p$capture${'a' + to % 8}${1 + to / 8}"
+        }
+    }
+
+    private fun isWhite(p: Char) = p.isUpperCase()
+}
