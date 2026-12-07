@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChessNow</string>
+    <string name="overlay_permission_title">Overlay Permission</string>
+    <string name="overlay_permission_message">ChessNow needs permission to display over other apps so it can show move suggestions while you play on chess.com.</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="start_overlay">Start Overlay</string>
+    <string name="stop_overlay">Stop Overlay</string>
+    <string name="fen_hint">Paste FEN here (from chess.com analysis board)</string>
+    <string name="analyze">Analyze</string>
+    <string name="best_move">Best move</string>
+    <string name="notification_channel">ChessNow Overlay</string>
+    <string name="notification_title">ChessNow is active</string>
+    <string name="notification_text">Tap to return · Floating analysis ready</string>
+    <string name="disclaimer">For learning & analysis only. Using engine assistance during rated online games violates chess.com Fair Play rules and can result in account restrictions.</string>
+</resources>
