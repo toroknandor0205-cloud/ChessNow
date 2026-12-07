@@ -2,15 +2,15 @@
 <resources>
     <string name="app_name">ChessNow</string>
     <string name="overlay_permission_title">Overlay Permission</string>
-    <string name="overlay_permission_message">ChessNow needs permission to display over other apps so it can show move suggestions while you play on chess.com.</string>
-    <string name="grant_permission">Grant Permission</string>
-    <string name="start_overlay">Start Overlay</string>
-    <string name="stop_overlay">Stop Overlay</string>
-    <string name="fen_hint">Paste FEN here (from chess.com analysis board)</string>
+    <string name="overlay_permission_message">ChessNow needs permission to display over other apps.</string>
+    <string name="grant_permission">1. Overlay engedély</string>
+    <string name="start_overlay">2. Overlay indítása</string>
+    <string name="stop_overlay">Leállítás</string>
+    <string name="fen_hint">Illeszd be a FEN-t ide (chess.com analysis board)</string>
     <string name="analyze">Analyze</string>
     <string name="best_move">Best move</string>
     <string name="notification_channel">ChessNow Overlay</string>
-    <string name="notification_title">ChessNow is active</string>
-    <string name="notification_text">Tap to return · Floating analysis ready</string>
-    <string name="disclaimer">For learning and analysis only. Using engine assistance during rated online games violates chess.com Fair Play rules and can result in account restrictions.</string>
+    <string name="notification_title">ChessNow aktív</string>
+    <string name="notification_text">Lebegő elem fut – koppints a buborékra</string>
+    <string name="disclaimer">Csak tanuláshoz és elemzéshez. Élő rated játszmában motorhasználat tilos a chess.com szabályai szerint.</string>
 </resources>
