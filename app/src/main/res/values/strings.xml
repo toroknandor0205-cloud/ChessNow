@@ -12,5 +12,5 @@
     <string name="notification_channel">ChessNow Overlay</string>
     <string name="notification_title">ChessNow is active</string>
     <string name="notification_text">Tap to return · Floating analysis ready</string>
-    <string name="disclaimer">For learning & analysis only. Using engine assistance during rated online games violates chess.com Fair Play rules and can result in account restrictions.</string>
+    <string name="disclaimer">For learning and analysis only. Using engine assistance during rated online games violates chess.com Fair Play rules and can result in account restrictions.</string>
 </resources>
