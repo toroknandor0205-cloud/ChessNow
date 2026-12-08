@@ -17,9 +17,10 @@ object ChessEngine {
         val suggestions: List<MoveSuggestion> = emptyList()
     )
 
+    // King = 0 so missing-king garbage FEN cannot produce +2000 eval
     private val pieceValues = mapOf(
-        'P' to 100, 'N' to 320, 'B' to 330, 'R' to 500, 'Q' to 900, 'K' to 20000,
-        'p' to -100, 'n' to -320, 'b' to -330, 'r' to -500, 'q' to -900, 'k' to -20000
+        'P' to 100, 'N' to 320, 'B' to 330, 'R' to 500, 'Q' to 900, 'K' to 0,
+        'p' to -100, 'n' to -320, 'b' to -330, 'r' to -500, 'q' to -900, 'k' to 0
     )
 
     fun analyze(fen: String): AnalysisResult {
@@ -50,11 +51,7 @@ object ChessEngine {
                 val best = suggestions.first()
                 val bestLine = formatBest(best)
                 val side = if (board.whiteToMove) "White" else "Black"
-                // Eval after best move (material from our side)
-                val after = board.copy()
-                val bestMove = top.first().first
-                after.makeMove(bestMove)
-                val evalCp = (if (board.whiteToMove) 1 else -1) * after.materialEval() / 100.0
+                val evalCp = (board.materialEval() / 100.0).coerceIn(-30.0, 30.0)
                 val sign = if (evalCp >= 0) "+" else ""
                 val evalLine = "Eval ($side): $sign${"%.2f".format(evalCp)}"
 
@@ -91,37 +88,32 @@ object ChessEngine {
         }
     }
 
-    /** Score with 1-ply reply: material after our move minus opponent's best capture. */
     private fun scoreMove(board: Board, move: Move): Int {
         val copy = board.copy()
+        val captured = board.pieceAt(move.to)
         copy.makeMove(move)
-        // Material from the side that just moved
-        val weAreWhite = !copy.whiteToMove
-        var score = if (weAreWhite) copy.materialEval() else -copy.materialEval()
-
-        // Opponent replies: penalize if they can recapture / take free stuff
-        val replies = copy.generateLegalMoves()
-        var worstReply = 0
-        for (r in replies) {
-            val t = copy.pieceAt(r.to)
-            if (t != null) {
-                val valAbs = kotlin.math.abs(pieceValues[t] ?: 0)
-                if (valAbs > worstReply) worstReply = valAbs
-            }
+        var score = 0
+        if (captured != null) {
+            score += kotlin.math.abs(pieceValues[captured] ?: 0)
         }
-        score -= worstReply
-
-        // Opening bonuses
+        // Opening book priorities (start position)
         when (move.toUci()) {
-            "e2e4", "e7e5" -> score += 80
-            "d2d4", "d7d5" -> score += 70
-            "g1f3", "g8f6" -> score += 55
-            "b1c3", "b8c6" -> score += 45
-            "c2c4", "c7c5" -> score += 40
+            "e2e4", "e7e5" -> score += 200
+            "d2d4", "d7d5" -> score += 190
+            "g1f3", "g8f6" -> score += 160
+            "b1c3", "b8c6" -> score += 150
+            "c2c4", "c7c5" -> score += 140
+            "g1e2", "b1a3" -> score -= 50
         }
         val file = move.to % 8
         val rank = move.to / 8
-        if (file in 2..5 && rank in 2..5) score += 15
+        if (file in 2..5 && rank in 2..5) score += 20
+
+        // Penalize moving into opponent attacks lightly
+        if (copy.isSquareAttacked(move.to, copy.whiteToMove)) {
+            val me = board.pieceAt(move.from)
+            score -= (kotlin.math.abs(pieceValues[me ?: 'P'] ?: 100) / 2)
+        }
         return score
     }
 
