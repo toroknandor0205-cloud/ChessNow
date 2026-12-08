@@ -45,13 +45,7 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
 /**
- * Chess Reviewer replica UI:
- *   White to move
- *   Best: Pawn e2 → e4 (e2e4)
- *   Eval (White): +0.30
- *
- * Learn = lock START FEN once, then continuous auto analysis.
- * Panel is draggable. No arrows on the board.
+ * Chess Reviewer replica UI with Shizuku capture for rated games.
  */
 class OverlayService : Service() {
 
@@ -125,7 +119,7 @@ class OverlayService : Service() {
             }
             if (code == Activity.RESULT_OK && data != null) {
                 setupProjectionOnce(code, data)
-                Toast.makeText(this, "Screen OK \u2014 put START position, tap Learn", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Screen OK - put START, tap Learn", Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "Screen permission denied", Toast.LENGTH_SHORT).show()
             }
@@ -145,7 +139,7 @@ class OverlayService : Service() {
         val mp = try {
             mpm.getMediaProjection(resultCode, data)
         } catch (e: Exception) {
-            Toast.makeText(this, "Permission expired \u2014 Learn again", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Permission expired - Learn again", Toast.LENGTH_LONG).show()
             return
         } ?: return
 
@@ -184,6 +178,7 @@ class OverlayService : Service() {
     }
 
     private fun ensureProjectionOrRequest() {
+        if (ShizukuCapture.isAvailable()) return
         if (mediaProjection != null && captureReady) return
         val i = Intent(this, CapturePermissionActivity::class.java)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -191,6 +186,18 @@ class OverlayService : Service() {
     }
 
     private fun captureScreen(): Bitmap? {
+        // 1) Shizuku shell screencap — works on rated / FLAG_SECURE
+        if (ShizukuCapture.isAvailable()) {
+            val viaShizuku = try {
+                ShizukuCapture.capture()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
+            if (viaShizuku != null) return viaShizuku
+        }
+
+        // 2) MediaProjection fallback
         if (!captureReady || imageReader == null || mediaProjection == null) return null
         var image: Image? = null
         try {
@@ -329,11 +336,11 @@ class OverlayService : Service() {
                 BoardVision.resetLearn()
                 Toast.makeText(
                     this,
-                    if (flipped) "Flip ON \u2014 Learn again on START" else "Flip OFF \u2014 Learn again on START",
+                    if (flipped) "Flip ON - Learn again on START" else "Flip OFF - Learn again on START",
                     Toast.LENGTH_SHORT
                 ).show()
                 stopAuto()
-                panelBinding!!.tvHint.text = "START position \u2192 Learn"
+                panelBinding!!.tvHint.text = "START position -> Learn"
             }
             panelBinding!!.btnTurn.setOnClickListener {
                 whiteToMove = !whiteToMove
@@ -363,22 +370,17 @@ class OverlayService : Service() {
                 y = dp(8)
             }
 
-            // Drag entire panel like Chess Reviewer
-            var pIx = 0; var pIy = 0; var pItx = 0f; var pIty = 0f; var pMoved = false
+            var pIx = 0; var pIy = 0; var pItx = 0f; var pIty = 0f
             root.setOnTouchListener { _, e ->
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
                         pIx = params.x; pIy = params.y
                         pItx = e.rawX; pIty = e.rawY
-                        pMoved = false
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = (e.rawX - pItx).toInt()
-                        val dy = (e.rawY - pIty).toInt()
-                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) pMoved = true
-                        params.x = pIx + dx
-                        params.y = pIy + dy
+                        params.x = pIx + (e.rawX - pItx).toInt()
+                        params.y = pIy + (e.rawY - pIty).toInt()
                         try { windowManager.updateViewLayout(root, params) } catch (_: Exception) {}
                         true
                     }
@@ -393,10 +395,10 @@ class OverlayService : Service() {
                 if (BoardVision.isLearned()) {
                     if (whiteToMove) "White to move" else "Black to move"
                 } else {
-                    "START position \u2192 Learn (once)"
+                    "START position -> Learn (once)"
                 }
-            panelBinding!!.tvResult.text = "Best: \u2014"
-            panelBinding!!.tvEval.text = "Eval: \u2014"
+            panelBinding!!.tvResult.text = "Best: -"
+            panelBinding!!.tvEval.text = "Eval: -"
         } catch (e: Exception) {
             Toast.makeText(this, "Panel error: ${e.message}", Toast.LENGTH_LONG).show()
             e.printStackTrace()
@@ -413,31 +415,33 @@ class OverlayService : Service() {
     }
 
     private fun onLearn() {
-        if (mediaProjection == null || !captureReady) {
-            panelBinding?.tvHint?.text = "Need screen permission\u2026"
+        val shizukuOk = ShizukuCapture.isAvailable()
+        if (!shizukuOk && (mediaProjection == null || !captureReady)) {
+            panelBinding?.tvHint?.text = "Need screen or Shizuku"
             ensureProjectionOrRequest()
             return
         }
-        panelBinding?.tvHint?.text = "Learning piece set\u2026"
+        panelBinding?.tvHint?.text = if (shizukuOk) "Learning (Shizuku)..." else "Learning piece set..."
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { captureScreen() }
             if (bmp == null) {
-                panelBinding?.tvHint?.text = "Capture error \u2014 try again"
-                ensureProjectionOrRequest()
+                panelBinding?.tvHint?.text = "Capture error - try again"
+                if (!ShizukuCapture.isAvailable()) ensureProjectionOrRequest()
                 return@launch
             }
             if (isMostlyBlack(bmp)) {
                 panelBinding?.tvHint?.text = "Black screen (rated)"
-                panelBinding?.tvEval?.text = "Install Shizuku for rated games"
+                panelBinding?.tvEval?.text =
+                    if (ShizukuCapture.isAvailable()) "Shizuku still black - restart Shizuku"
+                    else "Start Shizuku + Grant for rated games"
                 return@launch
             }
-            // Always lock START FEN \u2014 Learn never fails on board detect
             withContext(Dispatchers.Default) {
                 BoardVision.learnFromStart(bmp, flipped)
             }
             Toast.makeText(this@OverlayService, "Piece set learned", Toast.LENGTH_SHORT).show()
             autoMode = true
-            panelBinding?.tvHint?.text = "Thinking\u2026"
+            panelBinding?.tvHint?.text = "Thinking..."
             runOneAnalysis()
             startAutoLoop()
         }
@@ -461,9 +465,9 @@ class OverlayService : Service() {
 
     private fun runOneAnalysis() {
         if (analyzing) return
-        if (mediaProjection == null || !captureReady) return
+        if (!ShizukuCapture.isAvailable() && (mediaProjection == null || !captureReady)) return
         if (!BoardVision.isLearned()) {
-            panelBinding?.tvHint?.text = "START position \u2192 Learn first"
+            panelBinding?.tvHint?.text = "START position -> Learn first"
             return
         }
         analyzing = true
@@ -472,20 +476,16 @@ class OverlayService : Service() {
             try {
                 val bmp = withContext(Dispatchers.IO) { captureScreen() }
                 if (bmp == null) {
-                    panelBinding?.tvHint?.text = "Capture error \u2014 Learn again"
-                    stopAuto()
-                    teardownCapture()
-                    try { mediaProjection?.stop() } catch (_: Exception) {}
-                    mediaProjection = null
-                    ensureProjectionOrRequest()
+                    panelBinding?.tvHint?.text = "Capture error - Learn again"
                     return@launch
                 }
 
                 if (isMostlyBlack(bmp)) {
                     panelBinding?.tvHint?.text = "Black screen (rated / FLAG_SECURE)"
-                    panelBinding?.tvResult?.text = "Best: \u2014"
+                    panelBinding?.tvResult?.text = "Best: -"
                     panelBinding?.tvEval?.text =
-                        "Rated games block capture. Use Shizuku or unrated."
+                        if (ShizukuCapture.isAvailable()) "Shizuku still black"
+                        else "Start Shizuku for rated games"
                     return@launch
                 }
 
@@ -501,7 +501,7 @@ class OverlayService : Service() {
                 currentFen = fen
 
                 if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best:") == true
-                    && panelBinding?.tvResult?.text != "Best: \u2014"
+                    && panelBinding?.tvResult?.text != "Best: -"
                 ) {
                     panelBinding?.tvHint?.text =
                         if (whiteToMove) "White to move" else "Black to move"
@@ -518,7 +518,7 @@ class OverlayService : Service() {
                 val bestText = if (best != null) {
                     "Best: ${ChessEngine.formatBest(best)}"
                 } else {
-                    "Best: \u2014"
+                    "Best: -"
                 }
 
                 panelBinding?.tvHint?.text =
@@ -544,10 +544,6 @@ class OverlayService : Service() {
     }
 
     private fun saveDebugScreenshot() {
-        if (mediaProjection == null || !captureReady) {
-            Toast.makeText(this, "No capture", Toast.LENGTH_SHORT).show()
-            return
-        }
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { captureScreen() }
             if (bmp == null) {
