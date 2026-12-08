@@ -45,11 +45,13 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
 /**
- * Floating overlay like Chess Reviewer: top text panel only (no board arrows).
- * Format:
+ * Chess Reviewer replica UI:
  *   White to move
  *   Best: Pawn e2 → e4 (e2e4)
  *   Eval (White): +0.30
+ *
+ * Learn = capture piece templates at START (required once per theme).
+ * Then continuous auto analysis, no arrows on the board.
  */
 class OverlayService : Service() {
 
@@ -123,7 +125,7 @@ class OverlayService : Service() {
             }
             if (code == Activity.RESULT_OK && data != null) {
                 setupProjectionOnce(code, data)
-                Toast.makeText(this, "Screen OK — tap Learn on START position", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Screen OK — put START position, tap Learn", Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "Screen permission denied", Toast.LENGTH_SHORT).show()
             }
@@ -324,8 +326,14 @@ class OverlayService : Service() {
             panelBinding!!.btnAnalyze.setOnClickListener { onLearn() }
             panelBinding!!.btnFlip.setOnClickListener {
                 flipped = !flipped
-                Toast.makeText(this, if (flipped) "Flip ON (black bottom)" else "Flip OFF (white bottom)", Toast.LENGTH_SHORT).show()
-                if (autoMode) runOneAnalysis()
+                BoardVision.resetLearn()
+                Toast.makeText(
+                    this,
+                    if (flipped) "Flip ON — Learn again on START" else "Flip OFF — Learn again on START",
+                    Toast.LENGTH_SHORT
+                ).show()
+                stopAuto()
+                panelBinding!!.tvHint.text = "START position → Learn"
             }
             panelBinding!!.btnTurn.setOnClickListener {
                 whiteToMove = !whiteToMove
@@ -339,10 +347,7 @@ class OverlayService : Service() {
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnSave.setOnClickListener { saveDebugScreenshot() }
-            panelBinding!!.btnStop.setOnClickListener {
-                // Chess Reviewer: Stop only hides the menu; bubble stays
-                hidePanel()
-            }
+            panelBinding!!.btnStop.setOnClickListener { hidePanel() }
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -358,11 +363,12 @@ class OverlayService : Service() {
 
             windowManager.addView(root, params)
             isPanelVisible = true
-            panelBinding!!.tvHint.text = if (autoMode) {
-                if (whiteToMove) "White to move" else "Black to move"
-            } else {
-                "START position → Learn"
-            }
+            panelBinding!!.tvHint.text =
+                if (BoardVision.isLearned()) {
+                    if (whiteToMove) "White to move" else "Black to move"
+                } else {
+                    "START position → Learn (once)"
+                }
             panelBinding!!.tvResult.text = "Best: —"
             panelBinding!!.tvEval.text = "Eval: —"
         } catch (e: Exception) {
@@ -380,23 +386,46 @@ class OverlayService : Service() {
         isPanelVisible = false
     }
 
+    /** Chess Reviewer Learn: capture piece templates at START, then auto loop. */
     private fun onLearn() {
         if (mediaProjection == null || !captureReady) {
             panelBinding?.tvHint?.text = "Need screen permission…"
             ensureProjectionOrRequest()
             return
         }
-        autoMode = true
-        panelBinding?.tvHint?.text = "Thinking…"
-        runOneAnalysis()
-        startAutoLoop()
+        panelBinding?.tvHint?.text = "Learning piece set…"
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { captureScreen() }
+            if (bmp == null) {
+                panelBinding?.tvHint?.text = "Capture error — try again"
+                ensureProjectionOrRequest()
+                return@launch
+            }
+            if (isMostlyBlack(bmp)) {
+                panelBinding?.tvHint?.text = "Black screen (rated)"
+                panelBinding?.tvEval?.text = "Use bot / unrated / puzzle board"
+                return@launch
+            }
+            val ok = withContext(Dispatchers.Default) {
+                BoardVision.learnFromStart(bmp, flipped)
+            }
+            if (!ok) {
+                panelBinding?.tvHint?.text = "Board not found — show full board"
+                return@launch
+            }
+            Toast.makeText(this@OverlayService, "Piece set learned", Toast.LENGTH_SHORT).show()
+            autoMode = true
+            panelBinding?.tvHint?.text = "Thinking…"
+            runOneAnalysis()
+            startAutoLoop()
+        }
     }
 
     private fun startAutoLoop() {
         autoJob?.cancel()
         autoJob = scope.launch {
             while (isActive && autoMode) {
-                delay(1400)
+                delay(1200)
                 if (!analyzing && autoMode) runOneAnalysis()
             }
         }
@@ -411,6 +440,10 @@ class OverlayService : Service() {
     private fun runOneAnalysis() {
         if (analyzing) return
         if (mediaProjection == null || !captureReady) return
+        if (!BoardVision.isLearned()) {
+            panelBinding?.tvHint?.text = "START position → Learn first"
+            return
+        }
         analyzing = true
 
         scope.launch {
@@ -445,7 +478,9 @@ class OverlayService : Service() {
                 val fen = updateFenSide(vision.fen, whiteToMove)
                 currentFen = fen
 
-                if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best: Pawn") == true) {
+                if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best:") == true
+                    && panelBinding?.tvResult?.text != "Best: —"
+                ) {
                     panelBinding?.tvHint?.text =
                         if (whiteToMove) "White to move" else "Black to move"
                     return@launch
@@ -585,6 +620,7 @@ class OverlayService : Service() {
         teardownCapture()
         try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
+        BoardVision.resetLearn()
         serviceJob.cancel()
     }
 
