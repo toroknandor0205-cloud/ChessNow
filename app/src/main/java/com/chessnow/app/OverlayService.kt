@@ -44,9 +44,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
-/**
- * Chess Reviewer replica UI with Shizuku capture for rated games.
- */
 class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
@@ -62,8 +59,9 @@ class OverlayService : Service() {
     private var autoMode = false
     private var analyzing = false
 
-    private val eloTiers = listOf(800, 1200, 1600, 2000, 2400)
-    private var eloIndex = 4
+    // null = full Stockfish strength
+    private val eloTiers = listOf(1200, 1600, 2000, 2400, 2800, null)
+    private var eloIndex = 2
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -99,6 +97,10 @@ class OverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleX = dp(16)
         bubbleY = dp(120)
+        // Warm up Stockfish in background
+        scope.launch(Dispatchers.IO) {
+            try { StockfishEngine.ensureStarted(this@OverlayService) } catch (_: Exception) {}
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -186,18 +188,13 @@ class OverlayService : Service() {
     }
 
     private fun captureScreen(): Bitmap? {
-        // 1) Shizuku shell screencap — works on rated / FLAG_SECURE
         if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try {
-                ShizukuCapture.capture()
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
+            val viaShizuku = try { ShizukuCapture.capture() } catch (e: Exception) {
+                e.printStackTrace(); null
             }
             if (viaShizuku != null) return viaShizuku
         }
 
-        // 2) MediaProjection fallback
         if (!captureReady || imageReader == null || mediaProjection == null) return null
         var image: Image? = null
         try {
@@ -350,7 +347,9 @@ class OverlayService : Service() {
             }
             panelBinding!!.btnElo.setOnClickListener {
                 eloIndex = (eloIndex + 1) % eloTiers.size
-                Toast.makeText(this, "Elo ~${eloTiers[eloIndex]}", Toast.LENGTH_SHORT).show()
+                val e = eloTiers[eloIndex]
+                val msg = if (e == null) "Stockfish: FULL strength" else "Stockfish Elo ~$e"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnSave.setOnClickListener { saveDebugScreenshot() }
@@ -451,7 +450,7 @@ class OverlayService : Service() {
         autoJob?.cancel()
         autoJob = scope.launch {
             while (isActive && autoMode) {
-                delay(1200)
+                delay(1400)
                 if (!analyzing && autoMode) runOneAnalysis()
             }
         }
@@ -509,14 +508,16 @@ class OverlayService : Service() {
                 }
                 lastAnalyzedFen = fen
 
-                val result = withContext(Dispatchers.Default) {
-                    ChessEngine.analyze(fen)
+                val eloTarget = eloTiers[eloIndex]
+                val result = withContext(Dispatchers.IO) {
+                    ChessEngine.analyze(fen, this@OverlayService, eloTarget)
                 }
 
-                val suggestions = applyEloFilter(result.suggestions)
-                val best = suggestions.firstOrNull()
+                val best = result.suggestions.firstOrNull()
                 val bestText = if (best != null) {
                     "Best: ${ChessEngine.formatBest(best)}"
+                } else if (result.moveText.isNotBlank()) {
+                    "Best: ${result.moveText}"
                 } else {
                     "Best: -"
                 }
@@ -530,16 +531,6 @@ class OverlayService : Service() {
             } finally {
                 analyzing = false
             }
-        }
-    }
-
-    private fun applyEloFilter(list: List<ChessEngine.MoveSuggestion>): List<ChessEngine.MoveSuggestion> {
-        if (list.isEmpty()) return list
-        val elo = eloTiers[eloIndex]
-        return when {
-            elo >= 2400 -> list
-            elo >= 2000 -> list.take(2)
-            else -> list.take(1)
         }
     }
 
@@ -619,6 +610,7 @@ class OverlayService : Service() {
         teardownCapture()
         try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
+        try { StockfishEngine.stop() } catch (_: Exception) {}
         BoardVision.resetLearn()
         serviceJob.cancel()
     }
