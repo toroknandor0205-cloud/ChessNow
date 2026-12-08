@@ -25,22 +25,33 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: true
 
-      - name: Port Vision + BoardFinder from Chess Reviewer
+      - name: Port vision + secure capture from Chess Reviewer
         run: |
           set -e
           DIR=app/src/main/java/com/chessnow/app
-          mkdir -p "$DIR"
+          AIDL=app/src/main/aidl/com/chessnow/app
+          mkdir -p "$DIR" "$AIDL"
           BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/java/com/example/chessreviewer"
-          curl -sL "$BASE/Vision.kt" \
-            | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
-            > "$DIR/Vision.kt"
-          curl -sL "$BASE/BoardFinder.kt" \
-            | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
-            > "$DIR/BoardFinder.kt"
-          # sanity
+          AIDL_BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/aidl/com/example/chessreviewer"
+
+          for f in Vision.kt BoardFinder.kt DisplayCapture.kt SecureShotService.kt; do
+            curl -sL "$BASE/$f" \
+              | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
+              > "$DIR/$f"
+            grep -q 'package com.chessnow.app' "$DIR/$f"
+          done
+
+          curl -sL "$AIDL_BASE/ISecureShot.aidl" \
+            | sed 's/package com.example.chessreviewer;/package com.chessnow.app;/' \
+            > "$AIDL/ISecureShot.aidl"
+          grep -q 'interface ISecureShot' "$AIDL/ISecureShot.aidl"
+
           grep -q 'object Vision' "$DIR/Vision.kt"
           grep -q 'object BoardFinder' "$DIR/BoardFinder.kt"
-          wc -l "$DIR/Vision.kt" "$DIR/BoardFinder.kt"
+          grep -q 'object DisplayCapture' "$DIR/DisplayCapture.kt"
+          grep -q 'class SecureShotService' "$DIR/SecureShotService.kt"
+          grep -q 'setCaptureSecureLayers' "$DIR/DisplayCapture.kt"
+          wc -l "$DIR"/Vision.kt "$DIR"/BoardFinder.kt "$DIR"/DisplayCapture.kt "$DIR"/SecureShotService.kt "$AIDL"/ISecureShot.aidl
 
       - name: Embed Stockfish into jniLibs
         run: |
