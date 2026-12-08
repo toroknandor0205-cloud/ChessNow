@@ -113,10 +113,18 @@ object StockfishEngine {
             try {
                 if (eloTarget == null) {
                     sendLocked("setoption name UCI_LimitStrength value false")
+                    sendLocked("setoption name Skill Level value 20")
                 } else {
-                    val elo = eloTarget.coerceIn(1320, 3190)
-                    sendLocked("setoption name UCI_LimitStrength value true")
-                    sendLocked("setoption name UCI_Elo value $elo")
+                    val elo = eloTarget.coerceIn(600, 3190)
+                    if (elo < 1320) {
+                        val skill = ((elo - 600) * 9 / 719).coerceIn(0, 9)
+                        sendLocked("setoption name UCI_LimitStrength value false")
+                        sendLocked("setoption name Skill Level value $skill")
+                    } else {
+                        sendLocked("setoption name Skill Level value 20")
+                        sendLocked("setoption name UCI_LimitStrength value true")
+                        sendLocked("setoption name UCI_Elo value $elo")
+                    }
                 }
                 sendLocked("setoption name MultiPV value 3")
                 sendLocked("ucinewgame")
@@ -212,13 +220,11 @@ object StockfishEngine {
             return dest
         }
 
-        // Prefer native library dir (jniLibs packaged as libstockfish.so)
         val candidates = mutableListOf<File>()
         context.applicationInfo.nativeLibraryDir?.let { dir ->
             candidates += File(dir, LIB_NAME)
             candidates += File(dir, "stockfish")
         }
-        // Fallback: other abi folders under lib/
         try {
             val libRoot = File(context.applicationInfo.nativeLibraryDir).parentFile
             libRoot?.listFiles()?.forEach { abiDir ->
@@ -241,7 +247,6 @@ object StockfishEngine {
             if (dest.exists() && dest.length() > 1_000_000L) dest else null
         } catch (e: Exception) {
             Log.e(TAG, "copy binary failed", e)
-            // Try executing in place from nativeLibraryDir
             if (src.canExecute()) src else null
         }
     }
