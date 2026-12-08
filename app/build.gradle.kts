@@ -38,6 +38,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        aidl = true
     }
 }
 
@@ -49,7 +50,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Shizuku — rated game / FLAG_SECURE capture (shell screencap)
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }
