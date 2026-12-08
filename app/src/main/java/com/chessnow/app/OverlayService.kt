@@ -32,6 +32,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.chessnow.app.databinding.OverlayPanelBinding
@@ -59,8 +60,8 @@ class OverlayService : Service() {
     private var autoMode = false
     private var analyzing = false
 
-    private val eloTiers = listOf(1200, 1600, 2000, 2400, 2800, null)
-    private var eloIndex = 2
+    private var eloTarget: Int = 2000
+    private var eloRowVisible = false
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -349,13 +350,23 @@ class OverlayService : Service() {
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnElo.setOnClickListener {
-                eloIndex = (eloIndex + 1) % eloTiers.size
-                val e = eloTiers[eloIndex]
-                val msg = if (e == null) "Stockfish: FULL strength" else "Stockfish Elo ~$e"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                lastAnalyzedFen = null
-                if (autoMode) runOneAnalysis()
+                eloRowVisible = !eloRowVisible
+                panelBinding!!.eloRow.visibility = if (eloRowVisible) View.VISIBLE else View.GONE
             }
+            panelBinding!!.seekElo.max = 240
+            panelBinding!!.seekElo.progress = ((eloTarget - 600) / 10).coerceIn(0, 240)
+            panelBinding!!.tvEloValue.text = eloTarget.toString()
+            panelBinding!!.seekElo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    eloTarget = 600 + progress * 10
+                    panelBinding?.tvEloValue?.text = eloTarget.toString()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    lastAnalyzedFen = null
+                    if (autoMode) runOneAnalysis()
+                }
+            })
             panelBinding!!.btnSave.setOnClickListener { saveDebugScreenshot() }
             panelBinding!!.btnStop.setOnClickListener { hidePanel() }
 
@@ -521,15 +532,15 @@ class OverlayService : Service() {
                 if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best:") == true
                     && panelBinding?.tvResult?.text != "Best: -"
                 ) {
-                    panelBinding?.tvHint?.text = "$sideLabel | ${fen.substringBefore(' ').take(28)}"
+                    panelBinding?.tvHint?.text = sideLabel
                     return@launch
                 }
                 lastAnalyzedFen = fen
 
                 panelBinding?.tvHint?.text = "Analyzing…"
-                val eloTarget = eloTiers[eloIndex]
+                val strength = eloTarget
                 val result = withContext(Dispatchers.IO) {
-                    ChessEngine.analyze(fen, this@OverlayService, eloTarget)
+                    ChessEngine.analyze(fen, this@OverlayService, strength)
                 }
 
                 val best = result.suggestions.firstOrNull()
@@ -541,8 +552,7 @@ class OverlayService : Service() {
                     "Best: -"
                 }
 
-                val fenShort = fen.substringBefore(' ').let { if (it.length > 28) it.take(28) + "…" else it }
-                panelBinding?.tvHint?.text = "$sideLabel | $fenShort"
+                panelBinding?.tvHint?.text = sideLabel
                 panelBinding?.tvResult?.text = bestText
                 panelBinding?.tvEval?.text = result.evalText
             } catch (e: Exception) {
