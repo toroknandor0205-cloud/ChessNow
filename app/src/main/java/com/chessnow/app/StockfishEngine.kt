@@ -1,38 +1,31 @@
 package com.chessnow.app
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-import java.util.zip.GZIPInputStream
 import kotlin.concurrent.withLock
 
 /**
- * Stockfish via UCI. Binary downloaded once to filesDir (not shipped in APK).
+ * Stockfish UCI — binary shipped in APK as jniLibs/.../libstockfish.so
+ * Copied once to filesDir and executed (reliable chmod + path).
  */
 object StockfishEngine {
 
     private const val TAG = "StockfishEngine"
-
-    // Official SF 19 android builds
-    private const val URL_ARM64 =
-        "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz"
-    private const val URL_ARMV7 =
-        "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-armv7-neon.tar.gz"
+    private const val LIB_NAME = "libstockfish.so"
 
     @Volatile private var process: Process? = null
     @Volatile private var writer: OutputStreamWriter? = null
     @Volatile private var reader: BufferedReader? = null
     @Volatile private var ready = false
-    @Volatile private var downloadError: String? = null
+    @Volatile private var lastErr: String? = null
     private val lock = ReentrantLock()
 
     data class SfResult(
@@ -50,14 +43,17 @@ object StockfishEngine {
     )
 
     fun isReady(): Boolean = ready
-    fun lastError(): String? = downloadError
+    fun lastError(): String? = lastErr
 
     fun ensureStarted(context: Context): Boolean {
         lock.withLock {
             if (ready && process?.isAlive == true) return true
             return try {
                 stopLocked()
-                val bin = ensureBinary(context) ?: return false
+                val bin = resolveBinary(context) ?: run {
+                    lastErr = "Stockfish binary missing in APK"
+                    return false
+                }
                 val pb = ProcessBuilder(bin.absolutePath).redirectErrorStream(true)
                 val p = pb.start()
                 process = p
@@ -65,26 +61,26 @@ object StockfishEngine {
                 reader = BufferedReader(InputStreamReader(p.inputStream))
 
                 sendLocked("uci")
-                if (!waitForLocked("uciok", 4000)) {
+                if (!waitForLocked("uciok", 5000)) {
                     stopLocked()
-                    downloadError = "Stockfish uciok timeout"
+                    lastErr = "uciok timeout"
                     return false
                 }
                 sendLocked("setoption name MultiPV value 3")
                 sendLocked("setoption name Threads value 2")
                 sendLocked("setoption name Hash value 64")
                 sendLocked("isready")
-                if (!waitForLocked("readyok", 6000)) {
+                if (!waitForLocked("readyok", 8000)) {
                     stopLocked()
-                    downloadError = "Stockfish readyok timeout"
+                    lastErr = "readyok timeout"
                     return false
                 }
                 ready = true
-                downloadError = null
+                lastErr = null
                 true
             } catch (e: Exception) {
                 Log.e(TAG, "start failed", e)
-                downloadError = e.message
+                lastErr = e.message
                 stopLocked()
                 false
             }
@@ -125,14 +121,14 @@ object StockfishEngine {
                 sendLocked("setoption name MultiPV value 3")
                 sendLocked("ucinewgame")
                 sendLocked("isready")
-                waitForLocked("readyok", 2000)
+                waitForLocked("readyok", 2500)
 
                 sendLocked("position fen $fen")
                 sendLocked("go movetime $moveTimeMs")
 
                 val lines = mutableListOf<PvLine>()
                 var best: String? = null
-                val deadline = System.currentTimeMillis() + moveTimeMs + 3000
+                val deadline = System.currentTimeMillis() + moveTimeMs + 3500
                 val r = reader ?: return null
 
                 while (System.currentTimeMillis() < deadline) {
@@ -210,123 +206,43 @@ object StockfishEngine {
         return false
     }
 
-    private fun ensureBinary(context: Context): File? {
-        val out = File(context.filesDir, "stockfish")
-        if (out.exists() && out.canExecute() && out.length() > 1_000_000L) {
-            return out
-        }
-        return try {
-            downloadAndExtract(context, out)
-            if (out.exists() && out.length() > 1_000_000L) {
-                out.setReadable(true)
-                out.setExecutable(true)
-                try {
-                    Runtime.getRuntime().exec(arrayOf("chmod", "755", out.absolutePath)).waitFor()
-                } catch (_: Exception) {}
-                out
-            } else {
-                downloadError = "Stockfish download incomplete"
-                null
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "download failed", e)
-            downloadError = e.message
-            null
-        }
-    }
-
-    private fun preferredUrl(): String {
-        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
-        return when {
-            abis.any { it.contains("arm64") } -> URL_ARM64
-            abis.any { it.contains("armeabi") || it.contains("armv7") } -> URL_ARMV7
-            else -> URL_ARM64
-        }
-    }
-
-    private fun downloadAndExtract(context: Context, outBin: File) {
-        val url = preferredUrl()
-        downloadError = "Downloading Stockfish…"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30000
-            readTimeout = 120000
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-        }
-        conn.connect()
-        if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("HTTP ${conn.responseCode} downloading Stockfish")
+    private fun resolveBinary(context: Context): File? {
+        val dest = File(context.filesDir, "stockfish")
+        if (dest.exists() && dest.canExecute() && dest.length() > 1_000_000L) {
+            return dest
         }
 
-        // tar.gz — stream gunzip, find binary entry, write to outBin
-        val tmpTar = File(context.cacheDir, "sf.tar")
+        // Prefer native library dir (jniLibs packaged as libstockfish.so)
+        val candidates = mutableListOf<File>()
+        context.applicationInfo.nativeLibraryDir?.let { dir ->
+            candidates += File(dir, LIB_NAME)
+            candidates += File(dir, "stockfish")
+        }
+        // Fallback: other abi folders under lib/
         try {
-            conn.inputStream.use { raw ->
-                GZIPInputStream(raw).use { gz ->
-                    FileOutputStream(tmpTar).use { fos -> gz.copyTo(fos) }
-                }
+            val libRoot = File(context.applicationInfo.nativeLibraryDir).parentFile
+            libRoot?.listFiles()?.forEach { abiDir ->
+                candidates += File(abiDir, LIB_NAME)
             }
-            // Minimal tar extract: find large file entry named stockfish*
-            extractStockfishFromTar(tmpTar, outBin)
-        } finally {
-            tmpTar.delete()
-            try { conn.disconnect() } catch (_: Exception) {}
-        }
-    }
+        } catch (_: Exception) {}
 
-    /** Very small ustar reader — enough for Stockfish release tarball. */
-    private fun extractStockfishFromTar(tarFile: File, outBin: File) {
-        tarFile.inputStream().buffered().use { input ->
-            val header = ByteArray(512)
-            while (true) {
-                var read = 0
-                while (read < 512) {
-                    val n = input.read(header, read, 512 - read)
-                    if (n < 0) return
-                    read += n
-                }
-                if (header.all { it == 0.toByte() }) return
+        val src = candidates.firstOrNull { it.exists() && it.length() > 1_000_000L }
+            ?: return null
 
-                val name = header.copyOfRange(0, 100).toString(Charsets.US_ASCII).trim { it <= ' ' || it == 0.toChar() }
-                val sizeOctal = header.copyOfRange(124, 136).toString(Charsets.US_ASCII).trim { it <= ' ' || it == 0.toChar() }
-                val size = sizeOctal.toLongOrNull(8) ?: 0L
-                val typeFlag = header[156].toInt().toChar()
-
-                val isBinary = typeFlag == '0' || typeFlag == 0.toChar() || typeFlag == ' '
-                val nameOk = name.endsWith("stockfish-android-arm64-universal") ||
-                    name.endsWith("stockfish-android-armv7-neon") ||
-                    (name.contains("stockfish") && !name.contains(".") && size > 1_000_000L)
-
-                if (isBinary && nameOk && size > 1_000_000L) {
-                    FileOutputStream(outBin).use { fos ->
-                        var remaining = size
-                        val buf = ByteArray(64 * 1024)
-                        while (remaining > 0) {
-                            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                            if (n <= 0) break
-                            fos.write(buf, 0, n)
-                            remaining -= n
-                        }
-                    }
-                    // skip pad to 512
-                    val pad = ((512 - (size % 512)) % 512).toInt()
-                    if (pad > 0) input.skip(pad.toLong())
-                    return
-                } else {
-                    // skip file data + padding
-                    var remaining = size
-                    while (remaining > 0) {
-                        val skipped = input.skip(remaining)
-                        if (skipped <= 0) {
-                            // force read
-                            if (input.read() < 0) return
-                            remaining--
-                        } else remaining -= skipped
-                    }
-                    val pad = ((512 - (size % 512)) % 512).toInt()
-                    if (pad > 0) input.skip(pad.toLong())
-                }
+        return try {
+            FileInputStream(src).use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
             }
+            dest.setReadable(true)
+            dest.setExecutable(true)
+            try {
+                Runtime.getRuntime().exec(arrayOf("chmod", "755", dest.absolutePath)).waitFor()
+            } catch (_: Exception) {}
+            if (dest.exists() && dest.length() > 1_000_000L) dest else null
+        } catch (e: Exception) {
+            Log.e(TAG, "copy binary failed", e)
+            // Try executing in place from nativeLibraryDir
+            if (src.canExecute()) src else null
         }
     }
 }

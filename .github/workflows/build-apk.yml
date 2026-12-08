@@ -25,6 +25,27 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: true
 
+      - name: Embed Stockfish into jniLibs
+        run: |
+          set -e
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          mkdir -p app/src/main/jniLibs/armeabi-v7a
+          curl -sL -o /tmp/sf64.tar.gz \
+            "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz"
+          curl -sL -o /tmp/sf7.tar.gz \
+            "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-armv7-neon.tar.gz"
+          tar -xzf /tmp/sf64.tar.gz -C /tmp
+          tar -xzf /tmp/sf7.tar.gz -C /tmp
+          # Android packages native libs as lib*.so — ProcessBuilder can still exec them
+          cp /tmp/stockfish/stockfish-android-arm64-universal app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          # armv7 archive may extract to same or different folder name
+          BIN7=$(find /tmp -type f -name 'stockfish-android-armv7*' 2>/dev/null | head -1)
+          if [ -n "$BIN7" ]; then
+            cp "$BIN7" app/src/main/jniLibs/armeabi-v7a/libstockfish.so
+          fi
+          chmod +x app/src/main/jniLibs/arm64-v8a/libstockfish.so || true
+          ls -lh app/src/main/jniLibs/*/
+
       - name: Generate Gradle Wrapper
         run: |
           gradle wrapper --gradle-version 8.9
@@ -32,6 +53,9 @@ jobs:
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
+
+      - name: Report APK size
+        run: ls -lh app/build/outputs/apk/debug/*.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

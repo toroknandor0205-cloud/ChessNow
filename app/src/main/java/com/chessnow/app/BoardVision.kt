@@ -5,11 +5,12 @@ import android.graphics.Color
 import android.graphics.Rect
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
- * Learn on START locks known FEN.
- * Later frames: match observed occupancy to legal moves (1–2 plies).
- * Never stays on start after real moves if occupancy differs.
+ * Learn on START → lock FEN.
+ * Track by matching screen occupancy to legal positions (1–2 plies).
+ * Calibrated empty-square thresholds at Learn for chess.com greens.
  */
 object BoardVision {
 
@@ -26,18 +27,20 @@ object BoardVision {
 
     private var learned = false
     private var currentFen: String = START_FEN
-    private var lastOcc: Array<BooleanArray>? = null
     private var boardBounds: Rect? = null
     private var flippedState = false
 
-    fun isLearned(): Boolean = learned
+    // Calibrated at Learn: mean variance for empty light/dark squares
+    private var emptyVarLight = 40.0
+    private var emptyVarDark = 40.0
+    private var pieceVarThreshold = 140.0
 
+    fun isLearned(): Boolean = learned
     fun currentPosition(): String = currentFen
 
     fun resetLearn() {
         learned = false
         currentFen = START_FEN
-        lastOcc = null
         boardBounds = null
     }
 
@@ -45,9 +48,8 @@ object BoardVision {
         val region = findBoard(bitmap) ?: fallbackBoard(bitmap)
         flippedState = flipped
         boardBounds = Rect(region.bounds)
-        // Always start from standard start — user must put START then Learn
         currentFen = START_FEN
-        lastOcc = readOccupancy(bitmap, region.bounds)
+        calibrateEmpty(bitmap, region.bounds)
         learned = true
         return true
     }
@@ -64,8 +66,8 @@ object BoardVision {
         if (!learned) {
             if (isStartLike(occ)) {
                 currentFen = START_FEN
-                lastOcc = occ
                 flippedState = preferFlipped
+                calibrateEmpty(bitmap, board)
                 learned = true
                 return VisionResult(START_FEN, region.copy(flipped = preferFlipped), 0.7f)
             }
@@ -74,35 +76,28 @@ object BoardVision {
 
         val flipped = flippedState
 
-        // Expected occupancy from current FEN
         val expected = try {
             occupancyFromFen(ChessEngine.Board.fromFen(currentFen), flipped)
         } catch (_: Exception) {
             null
         }
 
-        if (expected != null && occEqual(expected, occ)) {
-            lastOcc = occ
-            return VisionResult(currentFen, region.copy(flipped = flipped), 0.98f)
+        if (expected != null) {
+            val (_, diff) = scoreOcc(expected, occ)
+            if (diff <= 1) {
+                return VisionResult(currentFen, region.copy(flipped = flipped), 0.98f)
+            }
         }
 
-        // Find legal move(s) whose resulting occupancy best matches screen
         val matched = matchByOccupancy(currentFen, occ, flipped)
         if (matched != null) {
             currentFen = matched.first
-            lastOcc = occ
             return VisionResult(matched.first, region.copy(flipped = flipped), matched.second)
         }
 
-        // Soft update occupancy grid but keep FEN if no confident match
-        lastOcc = occ
-        return VisionResult(currentFen, region.copy(flipped = flipped), 0.45f)
+        return VisionResult(currentFen, region.copy(flipped = flipped), 0.4f)
     }
 
-    /**
-     * Score legal 1-ply and 2-ply positions against observed occupancy.
-     * Returns (newFen, confidence) or null.
-     */
     private fun matchByOccupancy(
         fen: String,
         observed: Array<BooleanArray>,
@@ -117,45 +112,42 @@ object BoardVision {
             var bestScore = -1
             var bestDiff = 64
 
-            for (m in moves) {
-                val copy = board.copy()
-                copy.makeMove(m)
-                val exp = occupancyFromFen(copy, flipped)
+            fun consider(b: ChessEngine.Board) {
+                val exp = occupancyFromFen(b, flipped)
                 val (score, diff) = scoreOcc(exp, observed)
                 if (score > bestScore || (score == bestScore && diff < bestDiff)) {
                     bestScore = score
                     bestDiff = diff
-                    bestFen = fenAfter(copy)
+                    bestFen = fenAfter(b)
                 }
             }
 
-            // If 1-ply is imperfect (e.g. opponent already replied), try 2 plies
-            if (bestDiff > 2) {
+            for (m in moves) {
+                val copy = board.copy()
+                copy.makeMove(m)
+                consider(copy)
+            }
+
+            // Opponent already moved: search 2 plies
+            if (bestDiff > 1) {
                 for (m1 in moves) {
                     val mid = board.copy()
                     mid.makeMove(m1)
-                    val replies = mid.generateLegalMoves()
-                    for (m2 in replies) {
+                    for (m2 in mid.generateLegalMoves()) {
                         val end = mid.copy()
                         end.makeMove(m2)
-                        val exp = occupancyFromFen(end, flipped)
-                        val (score, diff) = scoreOcc(exp, observed)
-                        if (score > bestScore || (score == bestScore && diff < bestDiff)) {
-                            bestScore = score
-                            bestDiff = diff
-                            bestFen = fenAfter(end)
-                        }
+                        consider(end)
                     }
                 }
             }
 
-            // Need strong agreement: at least 60 matching squares and few mismatches
-            if (bestFen != null && bestScore >= 58 && bestDiff <= 6) {
+            // Accept if almost all squares agree
+            if (bestFen != null && bestScore >= 60 && bestDiff <= 4) {
                 val conf = when {
                     bestDiff == 0 -> 0.98f
-                    bestDiff <= 2 -> 0.9f
-                    bestDiff <= 4 -> 0.75f
-                    else -> 0.6f
+                    bestDiff <= 1 -> 0.92f
+                    bestDiff <= 2 -> 0.85f
+                    else -> 0.7f
                 }
                 return bestFen to conf
             }
@@ -174,20 +166,12 @@ object BoardVision {
         return match to diff
     }
 
-    private fun occEqual(a: Array<BooleanArray>, b: Array<BooleanArray>): Boolean {
-        for (r in 0 until 8) for (f in 0 until 8) {
-            if (a[r][f] != b[r][f]) return false
-        }
-        return true
-    }
-
-    /** Screen-rank occupancy from engine board (rank0 = top of screen). */
     private fun occupancyFromFen(b: ChessEngine.Board, flipped: Boolean): Array<BooleanArray> {
         val grid = Array(8) { BooleanArray(8) }
         for (sq in 0 until 64) {
             if (b.pieceAt(sq) == null) continue
             val engFile = sq % 8
-            val engRank = sq / 8 // 0 = white rank 1
+            val engRank = sq / 8
             val screenFile = if (flipped) 7 - engFile else engFile
             val screenRank = if (flipped) engRank else 7 - engRank
             grid[screenRank][screenFile] = true
@@ -219,44 +203,78 @@ object BoardVision {
         return "$sb $side $castle $ep 0 1"
     }
 
+    /** At START: ranks 2–5 empty → calibrate empty variance for light/dark. */
+    private fun calibrateEmpty(bmp: Bitmap, board: Rect) {
+        val light = mutableListOf<Double>()
+        val dark = mutableListOf<Double>()
+        val piece = mutableListOf<Double>()
+        for (rank in 0 until 8) {
+            for (file in 0 until 8) {
+                val cell = cellRect(board, file, rank)
+                val v = cellVariance(bmp, cell)
+                val isLight = (file + rank) % 2 == 0
+                // START: ranks 2–5 empty (screen ranks if white at bottom: 2,3,4,5)
+                val emptyRank = rank in 2..5
+                if (emptyRank) {
+                    if (isLight) light += v else dark += v
+                } else {
+                    piece += v
+                }
+            }
+        }
+        emptyVarLight = light.average().takeIf { !it.isNaN() } ?: 40.0
+        emptyVarDark = dark.average().takeIf { !it.isNaN() } ?: 40.0
+        val pieceMean = piece.average().takeIf { !it.isNaN() } ?: 200.0
+        val emptyMean = (emptyVarLight + emptyVarDark) / 2.0
+        // Threshold midway, biased toward catching pieces
+        pieceVarThreshold = (emptyMean + pieceMean) / 2.0
+        if (pieceVarThreshold < emptyMean + 25) {
+            pieceVarThreshold = emptyMean + 35
+        }
+    }
+
     fun findBoard(bitmap: Bitmap): BoardRegion? {
         val w = bitmap.width
         val h = bitmap.height
         var best: Rect? = null
         var bestScore = 0.0
 
-        val minSize = min(w, h) / 3
+        // chess.com board is large and near center / upper-middle
+        val minSize = min(w, h) * 2 / 5
         val maxSize = min(w, h)
 
         var size = maxSize
         while (size >= minSize) {
-            val step = (size / 8).coerceAtLeast(8)
+            val step = (size / 10).coerceAtLeast(6)
+            val topMax = h - size
+            val leftMax = w - size
             var top = 0
-            while (top + size <= h) {
+            while (top <= topMax) {
                 var left = 0
-                while (left + size <= w) {
+                while (left <= leftMax) {
                     val r = Rect(left, top, left + size, top + size)
                     val s = boardScore(bitmap, r)
                     if (s > bestScore) {
                         bestScore = s
-                        best = r
+                        best = Rect(r)
                     }
                     left += step
                 }
                 top += step
             }
-            size = (size * 0.85).toInt()
+            size = (size * 0.88).toInt()
         }
 
-        return if (best != null && bestScore > 0.35) BoardRegion(best) else null
+        return if (best != null && bestScore > 0.42) BoardRegion(best) else null
     }
 
     private fun fallbackBoard(bitmap: Bitmap): BoardRegion {
         val w = bitmap.width
         val h = bitmap.height
-        val size = min(w, h) * 9 / 10
+        // Prefer square in upper 70% of screen (chess.com layout)
+        val size = min(w, (h * 0.72).toInt())
         val left = (w - size) / 2
-        val top = (h - size) / 2
+        val top = (h * 0.06).toInt().coerceAtMost(h - size)
         return BoardRegion(Rect(left, top, left + size, top + size))
     }
 
@@ -265,21 +283,29 @@ object BoardVision {
         val ch = r.height() / 8f
         var alt = 0
         var total = 0
+        var greenish = 0
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
                 val cx = (r.left + (file + 0.5f) * cw).toInt()
                 val cy = (r.top + (rank + 0.5f) * ch).toInt()
-                val lum = luminance(bmp, cx, cy)
+                val c = bmp.getPixel(cx.coerceIn(0, bmp.width - 1), cy.coerceIn(0, bmp.height - 1))
+                val red = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                val lum = (0.299 * red + 0.587 * g + 0.114 * b).toInt()
                 val expectLight = (file + rank) % 2 == 0
-                // chess.com often dark green / light green
-                val isLight = lum > 90
+                val isLight = lum > 95
                 if (isLight == expectLight) alt++
+                // chess.com green bias
+                if (g > red + 8 && g > b + 5) greenish++
                 total++
             }
         }
         val pattern = alt.toDouble() / total
-        // Prefer boards that are neither all-dark nor all-light
-        return if (pattern < 0.35) 1.0 - pattern else pattern
+        val green = greenish.toDouble() / total
+        val checker = if (pattern < 0.5) pattern else 1.0 - abs(pattern - 0.5) * 0.3
+        // Strong checkerboard + green board → high score
+        return checker * 0.65 + green * 0.35
     }
 
     private fun luminance(bmp: Bitmap, x: Int, y: Int): Int {
@@ -289,14 +315,38 @@ object BoardVision {
         return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)).toInt()
     }
 
+    private fun cellVariance(bmp: Bitmap, cell: Rect): Double {
+        val samples = mutableListOf<Double>()
+        val g = 6
+        for (i in 1 until g) {
+            for (j in 1 until g) {
+                val x = (cell.left + i * cell.width() / g.toFloat()).toInt()
+                val y = (cell.top + j * cell.height() / g.toFloat()).toInt()
+                samples.add(luminance(bmp, x, y).toDouble())
+            }
+        }
+        if (samples.isEmpty()) return 0.0
+        val avg = samples.average()
+        return samples.map { val d = it - avg; d * d }.average()
+    }
+
     private fun readOccupancy(bmp: Bitmap, board: Rect): Array<BooleanArray> {
         val grid = Array(8) { BooleanArray(8) }
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
-                grid[rank][file] = isOccupied(bmp, cellRect(board, file, rank))
+                grid[rank][file] = isOccupied(bmp, cellRect(board, file, rank), file, rank)
             }
         }
         return grid
+    }
+
+    private fun isOccupied(bmp: Bitmap, cell: Rect, file: Int, rank: Int): Boolean {
+        val v = cellVariance(bmp, cell)
+        val isLight = (file + rank) % 2 == 0
+        val emptyBase = if (isLight) emptyVarLight else emptyVarDark
+        // Piece if variance clearly above empty baseline
+        val thresh = maxOf(pieceVarThreshold, emptyBase + 40.0)
+        return v > thresh
     }
 
     private fun isStartLike(occ: Array<BooleanArray>): Boolean {
@@ -311,24 +361,6 @@ object BoardVision {
         return top >= 10 && bot >= 10 && mid <= 6
     }
 
-    private fun isOccupied(bmp: Bitmap, cell: Rect): Boolean {
-        val samples = mutableListOf<Double>()
-        val g = 7
-        // Sample center more densely; ignore edges (highlight rings)
-        for (i in 1 until g) {
-            for (j in 1 until g) {
-                val x = (cell.left + i * cell.width() / g.toFloat()).toInt()
-                val y = (cell.top + j * cell.height() / g.toFloat()).toInt()
-                samples.add(luminance(bmp, x, y).toDouble())
-            }
-        }
-        if (samples.isEmpty()) return false
-        val avg = samples.average()
-        val variance = samples.map { val d = it - avg; d * d }.average()
-        // Piece sprites create local contrast vs flat green squares
-        return variance > 90
-    }
-
     private fun cellRect(board: Rect, file: Int, rank: Int): Rect {
         val cw = board.width() / 8f
         val ch = board.height() / 8f
@@ -336,8 +368,9 @@ object BoardVision {
         val t = (board.top + rank * ch).toInt()
         val r = (board.left + (file + 1) * cw).toInt()
         val b = (board.top + (rank + 1) * ch).toInt()
-        val ix = ((r - l) * 0.22f).toInt()
-        val iy = ((b - t) * 0.22f).toInt()
+        // Shrink more — avoid move-highlight rings on edges
+        val ix = ((r - l) * 0.26f).toInt()
+        val iy = ((b - t) * 0.26f).toInt()
         return Rect(l + ix, t + iy, r - ix, b - iy)
     }
 
