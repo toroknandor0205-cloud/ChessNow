@@ -1,5 +1,7 @@
 package com.chessnow.app
 
+import android.content.Context
+
 object ChessEngine {
 
     data class MoveSuggestion(
@@ -17,13 +19,112 @@ object ChessEngine {
         val suggestions: List<MoveSuggestion> = emptyList()
     )
 
-    // King = 0 so missing-king garbage FEN cannot produce +2000 eval
     private val pieceValues = mapOf(
         'P' to 100, 'N' to 320, 'B' to 330, 'R' to 500, 'Q' to 900, 'K' to 0,
         'p' to -100, 'n' to -320, 'b' to -330, 'r' to -500, 'q' to -900, 'k' to 0
     )
 
-    fun analyze(fen: String): AnalysisResult {
+    /**
+     * Prefer Stockfish if available. [eloTarget] null = full strength.
+     */
+    fun analyze(fen: String, context: Context? = null, eloTarget: Int? = 2000): AnalysisResult {
+        if (context != null) {
+            val sf = try {
+                val moveTime = when {
+                    eloTarget == null -> 800
+                    eloTarget >= 2400 -> 600
+                    eloTarget >= 2000 -> 450
+                    else -> 350
+                }
+                StockfishEngine.analyze(context, fen, eloTarget, moveTime)
+            } catch (_: Exception) {
+                null
+            }
+            if (sf != null) {
+                return fromStockfish(fen, sf)
+            }
+        }
+        return analyzeFallback(fen)
+    }
+
+    private fun fromStockfish(fen: String, sf: StockfishEngine.SfResult): AnalysisResult {
+        return try {
+            val board = Board.fromFen(fen)
+            val side = if (board.whiteToMove) "White" else "Black"
+
+            val evalLine = when {
+                sf.mateIn != null -> {
+                    val m = sf.mateIn
+                    if (m > 0) "Eval ($side): Mate in $m"
+                    else "Eval ($side): Mate in ${-m}"
+                }
+                sf.evalCp != null -> {
+                    val pawns = sf.evalCp / 100.0
+                    val sign = if (pawns >= 0) "+" else ""
+                    "Eval ($side): $sign${"%.2f".format(pawns)}"
+                }
+                else -> "Eval ($side): —"
+            }
+
+            val pvs = sf.multipv.ifEmpty {
+                listOf(StockfishEngine.PvLine(1, sf.bestUci, sf.evalCp, sf.mateIn))
+            }
+
+            // Softmax-ish weights from score for %
+            val scores = pvs.map { pv ->
+                when {
+                    pv.mateIn != null && pv.mateIn > 0 -> 10000 - pv.mateIn
+                    pv.mateIn != null && pv.mateIn < 0 -> -10000 - pv.mateIn
+                    pv.scoreCp != null -> pv.scoreCp
+                    else -> 0
+                }
+            }
+            val maxS = scores.maxOrNull() ?: 0
+            val weights = scores.map { kotlin.math.exp(((it - maxS) / 120.0).coerceIn(-8.0, 0.0)) }
+            val sum = weights.sum().coerceAtLeast(1e-9)
+            val percents = weights.map { (it / sum * 100).toInt().coerceIn(1, 99) }
+
+            val suggestions = pvs.mapIndexed { i, pv ->
+                val from = uciSquare(pv.uci, 0)
+                val to = uciSquare(pv.uci, 2)
+                val san = try {
+                    val moves = board.generateLegalMoves()
+                    val match = moves.find { it.from == from && it.to == to }
+                    match?.toSanApprox(board) ?: pv.uci
+                } catch (_: Exception) {
+                    pv.uci
+                }
+                MoveSuggestion(
+                    from = from,
+                    to = to,
+                    san = san,
+                    uci = pv.uci.take(4),
+                    percent = percents.getOrElse(i) { 1 },
+                    primary = i == 0
+                )
+            }.filter { it.uci.length >= 4 }
+
+            val best = suggestions.firstOrNull()
+            val bestText = if (best != null) formatBest(best) else sf.bestUci
+
+            AnalysisResult(
+                moveText = bestText,
+                evalText = evalLine,
+                suggestions = suggestions
+            )
+        } catch (e: Exception) {
+            AnalysisResult(sf.bestUci, e.message ?: "SF parse error")
+        }
+    }
+
+    private fun uciSquare(uci: String, offset: Int): Int {
+        if (uci.length < offset + 2) return 0
+        val file = (uci[offset] - 'a').coerceIn(0, 7)
+        val rank = (uci[offset + 1] - '1').coerceIn(0, 7)
+        return file + rank * 8
+    }
+
+    private fun analyzeFallback(fen: String): AnalysisResult {
         return try {
             val board = Board.fromFen(fen)
             val moves = board.generateLegalMoves()
@@ -49,15 +150,12 @@ object ChessEngine {
                 }
 
                 val best = suggestions.first()
-                val bestLine = formatBest(best)
                 val side = if (board.whiteToMove) "White" else "Black"
                 val evalCp = (board.materialEval() / 100.0).coerceIn(-30.0, 30.0)
                 val sign = if (evalCp >= 0) "+" else ""
-                val evalLine = "Eval ($side): $sign${"%.2f".format(evalCp)}"
-
                 AnalysisResult(
-                    moveText = bestLine,
-                    evalText = evalLine,
+                    moveText = formatBest(best),
+                    evalText = "Eval ($side): $sign${"%.2f".format(evalCp)} (lite)",
                     suggestions = suggestions
                 )
             }
@@ -96,20 +194,16 @@ object ChessEngine {
         if (captured != null) {
             score += kotlin.math.abs(pieceValues[captured] ?: 0)
         }
-        // Opening book priorities (start position)
         when (move.toUci()) {
             "e2e4", "e7e5" -> score += 200
             "d2d4", "d7d5" -> score += 190
             "g1f3", "g8f6" -> score += 160
             "b1c3", "b8c6" -> score += 150
             "c2c4", "c7c5" -> score += 140
-            "g1e2", "b1a3" -> score -= 50
         }
         val file = move.to % 8
         val rank = move.to / 8
         if (file in 2..5 && rank in 2..5) score += 20
-
-        // Penalize moving into opponent attacks lightly
         if (copy.isSquareAttacked(move.to, copy.whiteToMove)) {
             val me = board.pieceAt(move.from)
             score -= (kotlin.math.abs(pieceValues[me ?: 'P'] ?: 100) / 2)
