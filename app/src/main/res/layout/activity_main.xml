@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Lebegő sakkelemző"
+            android:text="Lebegő sakkelemző · auto mód"
             android:textColor="@color/text_secondary"
             android:textSize="15sp" />
 
@@ -39,7 +39,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Használat"
+            android:text="Automatikus mód"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -49,7 +49,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:lineSpacingExtra="4dp"
-            android:text="1. Nyomd meg az Overlay engedélyt és kapcsold BE\n2. Nyomd meg az Overlay indítása gombot\n3. Megjelenik egy fekete buborék – húzd el, koppints rá\n4. Illeszd be a FEN-t (chess.com → Analysis → Copy FEN)\n5. Analyze → megjelenik a javasolt lépés"
+            android:text="1. Overlay engedély BE\n2. Start → buborék megjelenik\n3. Nyisd a chess.com-ot (egész tábla látszódjon)\n4. START állásban nyomj Learn-t (képernyő engedély)\n5. Játsz. A tábla automatikusan frissül, a best move magától változik.\n\nFlip = melyik oldal alul\nTurn = ki lép\nElo = erősség szint\nSave = debug kép Pictures/ChessNow\nStop = csak a menü tűnik el (buborék + nyilak maradnak)\n\nRated (Elo) meccseken a chess.com FLAG_SECURE-rel feketére festheti a képet – bot / unrated / puzzle / analysis board működik."
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
