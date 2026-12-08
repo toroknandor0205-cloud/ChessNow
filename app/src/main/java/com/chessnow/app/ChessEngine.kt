@@ -32,7 +32,7 @@ object ChessEngine {
             } else {
                 val scored = moves.map { it to scoreMove(board, it) }.sortedByDescending { it.second }
                 val top = scored.take(3)
-                val weights = top.map { kotlin.math.exp(it.second / 200.0) }
+                val weights = top.map { kotlin.math.exp(it.second / 180.0) }
                 val sum = weights.sum().coerceAtLeast(1e-9)
                 val percents = weights.map { (it / sum * 100).toInt().coerceIn(1, 99) }
 
@@ -50,7 +50,11 @@ object ChessEngine {
                 val best = suggestions.first()
                 val bestLine = formatBest(best)
                 val side = if (board.whiteToMove) "White" else "Black"
-                val evalCp = board.materialEval() / 100.0
+                // Eval after best move (material from our side)
+                val after = board.copy()
+                val bestMove = top.first().first
+                after.makeMove(bestMove)
+                val evalCp = (if (board.whiteToMove) 1 else -1) * after.materialEval() / 100.0
                 val sign = if (evalCp >= 0) "+" else ""
                 val evalLine = "Eval ($side): $sign${"%.2f".format(evalCp)}"
 
@@ -65,7 +69,6 @@ object ChessEngine {
         }
     }
 
-    /** Chess Reviewer style: "Pawn e2 → e4 (e2e4)" */
     fun formatBest(s: MoveSuggestion): String {
         val uci = s.uci
         if (uci.length < 4) return s.san
@@ -88,29 +91,37 @@ object ChessEngine {
         }
     }
 
+    /** Score with 1-ply reply: material after our move minus opponent's best capture. */
     private fun scoreMove(board: Board, move: Move): Int {
-        var score = 0
-        val target = board.pieceAt(move.to)
-        if (target != null) {
-            score += 1000 + (pieceValues[target] ?: 0).let { if (it < 0) -it else it }
+        val copy = board.copy()
+        copy.makeMove(move)
+        // Material from the side that just moved
+        val weAreWhite = !copy.whiteToMove
+        var score = if (weAreWhite) copy.materialEval() else -copy.materialEval()
+
+        // Opponent replies: penalize if they can recapture / take free stuff
+        val replies = copy.generateLegalMoves()
+        var worstReply = 0
+        for (r in replies) {
+            val t = copy.pieceAt(r.to)
+            if (t != null) {
+                val valAbs = kotlin.math.abs(pieceValues[t] ?: 0)
+                if (valAbs > worstReply) worstReply = valAbs
+            }
+        }
+        score -= worstReply
+
+        // Opening bonuses
+        when (move.toUci()) {
+            "e2e4", "e7e5" -> score += 80
+            "d2d4", "d7d5" -> score += 70
+            "g1f3", "g8f6" -> score += 55
+            "b1c3", "b8c6" -> score += 45
+            "c2c4", "c7c5" -> score += 40
         }
         val file = move.to % 8
         val rank = move.to / 8
-        if (file in 2..5 && rank in 2..5) score += 40
-        val fromPiece = board.pieceAt(move.from)
-        val uci = move.toUci()
-        when (uci) {
-            "e2e4", "e7e5" -> score += 120
-            "d2d4", "d7d5" -> score += 110
-            "g1f3", "g8f6" -> score += 100
-            "b1c3", "b8c6" -> score += 90
-            "c2c4", "c7c5" -> score += 85
-            "e2e3", "d2d3" -> score += 40
-        }
-        if (fromPiece == 'N' || fromPiece == 'n' || fromPiece == 'B' || fromPiece == 'b') {
-            if (rank in 2..5) score += 20
-        }
-        if ((fromPiece == 'P' || fromPiece == 'p') && (rank == 3 || rank == 4)) score += 25
+        if (file in 2..5 && rank in 2..5) score += 15
         return score
     }
 
