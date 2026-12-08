@@ -7,10 +7,10 @@
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical"
-    android:paddingStart="10dp"
-    android:paddingEnd="10dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp">
+    android:paddingStart="8dp"
+    android:paddingEnd="8dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/tvHint"
@@ -41,49 +41,97 @@
         android:textColor="#B0B0B0"
         android:textSize="12sp" />
 
-    <HorizontalScrollView
+    <!-- 2×3 grid so nothing is clipped off-screen -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:scrollbars="none">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnAnalyze"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Learn" />
 
             <Button
                 android:id="@+id/btnFlip"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Flip" />
 
             <Button
                 android:id="@+id/btnTurn"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Turn" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnElo"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Elo" />
 
             <Button
                 android:id="@+id/btnSave"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Save" />
 
             <Button
                 android:id="@+id/btnStop"
                 style="@style/OverlayPill"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:text="Stop" />
         </LinearLayout>
-    </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- Elo slider: shown when Elo is tapped -->
+    <LinearLayout
+        android:id="@+id/eloRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvEloValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="72dp"
+            android:text="2000"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/seekElo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="240"
+            android:progress="140" />
+    </LinearLayout>
 
     <!-- kept for binding compatibility; unused -->
     <Button
