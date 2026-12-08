@@ -44,6 +44,17 @@ object ShizukuCapture {
         appContext = context.applicationContext
     }
 
+    private fun ctx(): Context? {
+        appContext?.let { return it }
+        return try {
+            val at = Class.forName("android.app.ActivityThread")
+            val app = at.getMethod("currentApplication").invoke(null) as? Context
+            app?.applicationContext?.also { appContext = it }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun isRunning(): Boolean = try {
         Shizuku.pingBinder()
     } catch (_: Throwable) {
@@ -57,9 +68,9 @@ object ShizukuCapture {
     }
 
     fun isInstalled(): Boolean {
-        val ctx = appContext ?: return false
+        val c = ctx() ?: return false
         return try {
-            ctx.packageManager.getApplicationInfo(PACKAGE_SHIZUKU, 0)
+            c.packageManager.getApplicationInfo(PACKAGE_SHIZUKU, 0)
             true
         } catch (_: Throwable) {
             false
@@ -71,7 +82,7 @@ object ShizukuCapture {
     fun ready(): Boolean = isAvailable()
 
     fun report(): String = when {
-        appContext == null -> "Shizuku not initialized"
+        ctx() == null -> "Shizuku not initialized"
         !isInstalled() -> "Shizuku is not installed"
         !isRunning() -> "Shizuku is installed but not running — start it"
         !hasPermission() -> "Grant Shizuku access in the app"
@@ -80,11 +91,11 @@ object ShizukuCapture {
 
     /** Off the main thread. */
     fun capture(): Bitmap? {
-        val ctx = appContext ?: run {
+        val c = ctx() ?: run {
             lastError = "no context"
             return null
         }
-        val dm = ctx.resources.displayMetrics
+        val dm = c.resources.displayMetrics
         return grab(dm.widthPixels, dm.heightPixels, 8_000L)
     }
 
@@ -142,14 +153,14 @@ object ShizukuCapture {
             lastError = "Shizuku access is not granted"
             return null
         }
-        val ctx = appContext ?: run {
+        val c = ctx() ?: run {
             lastError = "no context"
             return null
         }
         val latch = CountDownLatch(1)
         connectLatch = latch
         try {
-            Shizuku.bindUserService(userServiceArgs(ctx), connection)
+            Shizuku.bindUserService(userServiceArgs(c), connection)
         } catch (t: Throwable) {
             connectLatch = null
             lastError = "could not bind SecureShotService: " + describe(t)
