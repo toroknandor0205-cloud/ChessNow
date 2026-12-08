@@ -437,8 +437,14 @@ class OverlayService : Service() {
                     else "Start Shizuku + Grant for rated games"
                 return@launch
             }
-            withContext(Dispatchers.Default) {
+            val ok = withContext(Dispatchers.Default) {
                 BoardVision.learnFromStart(bmp, flipped)
+            }
+            if (!ok) {
+                val err = BoardVision.lastError.ifBlank { "Learn failed" }
+                panelBinding?.tvHint?.text = err.take(80)
+                Toast.makeText(this@OverlayService, err.take(60), Toast.LENGTH_LONG).show()
+                return@launch
             }
             Toast.makeText(this@OverlayService, "Piece set learned", Toast.LENGTH_SHORT).show()
             autoMode = true
@@ -499,7 +505,7 @@ class OverlayService : Service() {
                     BoardVision.analyzeScreenshot(bmp, flipped)
                 }
                 if (vision == null) {
-                    panelBinding?.tvHint?.text = "Board not found"
+                    panelBinding?.tvHint?.text = BoardVision.lastError.ifBlank { "Board not found" }.take(80)
                     return@launch
                 }
 
@@ -515,7 +521,7 @@ class OverlayService : Service() {
                 if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best:") == true
                     && panelBinding?.tvResult?.text != "Best: -"
                 ) {
-                    panelBinding?.tvHint?.text = sideLabel
+                    panelBinding?.tvHint?.text = "$sideLabel | ${fen.substringBefore(' ').take(28)}"
                     return@launch
                 }
                 lastAnalyzedFen = fen
