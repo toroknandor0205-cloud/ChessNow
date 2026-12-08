@@ -25,6 +25,23 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: true
 
+      - name: Port Vision + BoardFinder from Chess Reviewer
+        run: |
+          set -e
+          DIR=app/src/main/java/com/chessnow/app
+          mkdir -p "$DIR"
+          BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/java/com/example/chessreviewer"
+          curl -sL "$BASE/Vision.kt" \
+            | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
+            > "$DIR/Vision.kt"
+          curl -sL "$BASE/BoardFinder.kt" \
+            | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
+            > "$DIR/BoardFinder.kt"
+          # sanity
+          grep -q 'object Vision' "$DIR/Vision.kt"
+          grep -q 'object BoardFinder' "$DIR/BoardFinder.kt"
+          wc -l "$DIR/Vision.kt" "$DIR/BoardFinder.kt"
+
       - name: Embed Stockfish into jniLibs
         run: |
           set -e
@@ -36,15 +53,12 @@ jobs:
             "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-armv7-neon.tar.gz"
           tar -xzf /tmp/sf64.tar.gz -C /tmp
           tar -xzf /tmp/sf7.tar.gz -C /tmp
-          # Android packages native libs as lib*.so — ProcessBuilder can still exec them
           cp /tmp/stockfish/stockfish-android-arm64-universal app/src/main/jniLibs/arm64-v8a/libstockfish.so
-          # armv7 archive may extract to same or different folder name
           BIN7=$(find /tmp -type f -name 'stockfish-android-armv7*' 2>/dev/null | head -1)
           if [ -n "$BIN7" ]; then
             cp "$BIN7" app/src/main/jniLibs/armeabi-v7a/libstockfish.so
           fi
-          chmod +x app/src/main/jniLibs/arm64-v8a/libstockfish.so || true
-          ls -lh app/src/main/jniLibs/*/
+          ls -lh app/src/main/jniLibs/*/libstockfish.so
 
       - name: Generate Gradle Wrapper
         run: |
