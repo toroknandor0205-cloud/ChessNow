@@ -3,16 +3,12 @@ package com.chessnow.app
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Move tracking that actually works on chess.com:
- * 1) Learn freezes board rect + empty colors + START FEN
- * 2) Every frame: per-square RGB; big color deltas = moved squares
- * 3) Match those squares to a legal move (from/to)
- * Absolute occupancy is only a backup — delta is primary.
+ * PRIMARY move detection: frame-to-frame RGB delta per square → legal move.
+ * Learn freezes board bounds. Accepts weaker matches so FEN actually advances.
  */
 object BoardVision {
 
@@ -29,7 +25,6 @@ object BoardVision {
             val dr = r - o.r; val dg = g - o.g; val db = b - o.b
             return sqrt(dr * dr + dg * dg + db * db)
         }
-
         val lum: Double get() = 0.299 * r + 0.587 * g + 0.114 * b
     }
 
@@ -42,11 +37,8 @@ object BoardVision {
     private var currentFen: String = START_FEN
     private var boardBounds: Rect? = null
     private var flippedState = false
-
     private var emptyLight = Rgb(190.0, 210.0, 150.0)
     private var emptyDark = Rgb(90.0, 130.0, 70.0)
-
-    /** Previous frame cell colors — PRIMARY signal for moves. */
     private var prevColors: Array<Array<Rgb>>? = null
 
     fun isLearned(): Boolean = learned
@@ -98,14 +90,11 @@ object BoardVision {
             return VisionResult(currentFen, region, 0.9f)
         }
 
-        // --- PRIMARY: frame-to-frame color deltas ---
         val deltas = mutableListOf<CellDelta>()
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
                 val d = colors[rank][file].dist(prev[rank][file])
-                if (d >= 18.0) {
-                    deltas += CellDelta(file, rank, d)
-                }
+                if (d >= 12.0) deltas += CellDelta(file, rank, d)
             }
         }
         deltas.sortByDescending { it.dist }
@@ -119,7 +108,6 @@ object BoardVision {
             }
         }
 
-        // --- BACKUP: relative occupancy vs legal moves ---
         val occ = colorsToOccupancy(colors)
         val byOcc = matchByOccupancyRelative(currentFen, occ, flipped)
         if (byOcc != null) {
@@ -128,17 +116,11 @@ object BoardVision {
             return VisionResult(byOcc.first, region, byOcc.second)
         }
 
-        // No move detected — still refresh colors so next delta is vs settled board
-        // Only refresh if almost no change (board idle); if mid-animation keep prev
-        if (deltas.size <= 1) {
-            prevColors = colors
-        }
-        return VisionResult(currentFen, region, 0.55f)
+        // Always refresh baseline so we don't get stuck comparing to ancient frame
+        prevColors = colors
+        return VisionResult(currentFen, region, 0.5f)
     }
 
-    /**
-     * Map the strongest color-changing squares to a legal move.
-     */
     private fun matchMoveFromDeltas(
         fen: String,
         deltas: List<CellDelta>,
@@ -150,10 +132,9 @@ object BoardVision {
             val moves = board.generateLegalMoves()
             if (moves.isEmpty()) return null
 
-            val top = deltas.take(8)
+            val top = deltas.take(10)
             val changedSq = top.map { screenToEngineSq(it.file, it.rank, flipped) }.toSet()
 
-            // Classify emptied vs filled using distance-to-empty
             val emptied = mutableSetOf<Int>()
             val filled = mutableSetOf<Int>()
             for (c in top) {
@@ -161,7 +142,7 @@ object BoardVision {
                 val rgb = colors[c.rank][c.file]
                 val isLight = (c.file + c.rank) % 2 == 0
                 val empty = if (isLight) emptyLight else emptyDark
-                if (empty.dist(rgb) < 22.0) emptied += sq else filled += sq
+                if (empty.dist(rgb) < 28.0) emptied += sq else filled += sq
             }
 
             var best: ChessEngine.Move? = null
@@ -171,26 +152,23 @@ object BoardVision {
                 var score = 0
                 if (m.from in changedSq) score += 4
                 if (m.to in changedSq) score += 4
-                if (m.from in emptied) score += 5
-                if (m.to in filled) score += 5
-                // Capture: to may stay "occupied" looking
-                if (board.pieceAt(m.to) != null && m.from in emptied) score += 3
-                if (m.isCastle && m.from in changedSq) score += 2
-
+                if (m.from in emptied) score += 6
+                if (m.to in filled) score += 6
+                if (board.pieceAt(m.to) != null && m.from in emptied) score += 4
+                if (m.from in changedSq && m.to in changedSq) score += 3
                 if (score > bestScore) {
                     bestScore = score
                     best = m
                 }
             }
 
-            // Need solid evidence
-            if (best != null && bestScore >= 8) {
+            // LOW threshold — better to advance FEN than stay on start forever
+            if (best != null && bestScore >= 4) {
                 val copy = board.copy()
                 copy.makeMove(best)
                 return fenAfter(copy)
             }
 
-            // Weaker: only from-square emptied among legal moves
             if (emptied.isNotEmpty()) {
                 val cands = moves.filter { it.from in emptied }
                 if (cands.size == 1) {
@@ -198,34 +176,26 @@ object BoardVision {
                     copy.makeMove(cands[0])
                     return fenAfter(copy)
                 }
-                if (cands.isNotEmpty() && filled.isNotEmpty()) {
-                    val hit = cands.firstOrNull { it.to in filled }
-                    if (hit != null) {
-                        val copy = board.copy()
-                        copy.makeMove(hit)
-                        return fenAfter(copy)
-                    }
+                val hit = cands.firstOrNull { it.to in filled }
+                if (hit != null) {
+                    val copy = board.copy()
+                    copy.makeMove(hit)
+                    return fenAfter(copy)
+                }
+                // Any candidate whose from emptied
+                if (cands.isNotEmpty() && bestScore >= 4) {
+                    val copy = board.copy()
+                    copy.makeMove(cands[0])
+                    return fenAfter(copy)
                 }
             }
 
-            // 2-ply: own move + opponent reply already on screen
-            if (deltas.size >= 3) {
-                for (m1 in moves) {
-                    val mid = board.copy()
-                    mid.makeMove(m1)
-                    for (m2 in mid.generateLegalMoves()) {
-                        var score = 0
-                        if (m1.from in changedSq) score += 2
-                        if (m1.to in changedSq) score += 2
-                        if (m2.from in changedSq) score += 2
-                        if (m2.to in changedSq) score += 2
-                        if (score >= 8) {
-                            val end = mid.copy()
-                            end.makeMove(m2)
-                            return fenAfter(end)
-                        }
-                    }
-                }
+            // Both from and to in top changed
+            val both = moves.filter { it.from in changedSq && it.to in changedSq }
+            if (both.size == 1) {
+                val copy = board.copy()
+                copy.makeMove(both[0])
+                return fenAfter(copy)
             }
 
             null
@@ -247,8 +217,8 @@ object BoardVision {
             var bestFen = fen
             var bestDiff = rootDiff
             var moved = false
-
             val moves = root.generateLegalMoves()
+
             for (m in moves) {
                 val b = root.copy()
                 b.makeMove(m)
@@ -260,7 +230,7 @@ object BoardVision {
                 }
             }
 
-            if (bestDiff > 3) {
+            if (bestDiff > 2) {
                 for (m1 in moves) {
                     val mid = root.copy()
                     mid.makeMove(m1)
@@ -277,8 +247,9 @@ object BoardVision {
                 }
             }
 
-            if (moved && bestDiff <= rootDiff - 2 && bestDiff <= 8) {
-                return bestFen to 0.75f
+            // Accept any clear improvement
+            if (moved && bestDiff < rootDiff && bestDiff <= 10) {
+                return bestFen to 0.8f
             }
             null
         } catch (_: Exception) {
@@ -307,10 +278,8 @@ object BoardVision {
 
     private fun colorsToOccupancy(colors: Array<Array<Rgb>>): Array<BooleanArray> {
         val grid = Array(8) { BooleanArray(8) }
-        for (rank in 0 until 8) {
-            for (file in 0 until 8) {
-                grid[rank][file] = isOccupiedColor(colors[rank][file], file, rank)
-            }
+        for (rank in 0 until 8) for (file in 0 until 8) {
+            grid[rank][file] = isOccupiedColor(colors[rank][file], file, rank)
         }
         return grid
     }
@@ -319,14 +288,11 @@ object BoardVision {
         val isLight = (file + rank) % 2 == 0
         val empty = if (isLight) emptyLight else emptyDark
         val d = empty.dist(rgb)
-        // Strong green + close to empty template → empty
         val greenness = rgb.g - maxOf(rgb.r, rgb.b)
         if (greenness > 12 && d < 25) return false
-        // White-ish piece
-        if (rgb.lum > 155 && d > 20) return true
-        // Dark piece (low lum, not green)
-        if (rgb.lum < 95 && greenness < 12 && d > 18) return true
-        return d >= 26
+        if (rgb.lum > 150 && d > 18) return true
+        if (rgb.lum < 100 && greenness < 12 && d > 16) return true
+        return d >= 24
     }
 
     private fun occDiff(a: Array<BooleanArray>, b: Array<BooleanArray>): Int {
@@ -362,11 +328,9 @@ object BoardVision {
     private fun calibrateEmpty(bmp: Bitmap, board: Rect) {
         val lights = mutableListOf<Rgb>()
         val darks = mutableListOf<Rgb>()
-        for (rank in 2..5) {
-            for (file in 0 until 8) {
-                val rgb = cellMean(bmp, cellRect(board, file, rank))
-                if ((file + rank) % 2 == 0) lights += rgb else darks += rgb
-            }
+        for (rank in 2..5) for (file in 0 until 8) {
+            val rgb = cellMean(bmp, cellRect(board, file, rank))
+            if ((file + rank) % 2 == 0) lights += rgb else darks += rgb
         }
         if (lights.isNotEmpty()) {
             emptyLight = Rgb(lights.map { it.r }.average(), lights.map { it.g }.average(), lights.map { it.b }.average())
@@ -376,27 +340,17 @@ object BoardVision {
         }
     }
 
-    private fun readColors(bmp: Bitmap, board: Rect): Array<Array<Rgb>> {
-        return Array(8) { rank ->
-            Array(8) { file ->
-                cellMean(bmp, cellRect(board, file, rank))
-            }
-        }
-    }
+    private fun readColors(bmp: Bitmap, board: Rect): Array<Array<Rgb>> =
+        Array(8) { rank -> Array(8) { file -> cellMean(bmp, cellRect(board, file, rank)) } }
 
     private fun cellMean(bmp: Bitmap, cell: Rect): Rgb {
         var rs = 0.0; var gs = 0.0; var bs = 0.0; var n = 0
         val steps = 5
-        for (i in 1 until steps) {
-            for (j in 1 until steps) {
-                val x = (cell.left + i * cell.width() / steps.toFloat()).toInt()
-                    .coerceIn(0, bmp.width - 1)
-                val y = (cell.top + j * cell.height() / steps.toFloat()).toInt()
-                    .coerceIn(0, bmp.height - 1)
-                val c = bmp.getPixel(x, y)
-                rs += Color.red(c); gs += Color.green(c); bs += Color.blue(c)
-                n++
-            }
+        for (i in 1 until steps) for (j in 1 until steps) {
+            val x = (cell.left + i * cell.width() / steps.toFloat()).toInt().coerceIn(0, bmp.width - 1)
+            val y = (cell.top + j * cell.height() / steps.toFloat()).toInt().coerceIn(0, bmp.height - 1)
+            val c = bmp.getPixel(x, y)
+            rs += Color.red(c); gs += Color.green(c); bs += Color.blue(c); n++
         }
         if (n == 0) return Rgb(0.0, 0.0, 0.0)
         return Rgb(rs / n, gs / n, bs / n)
@@ -409,8 +363,8 @@ object BoardVision {
         val t = (board.top + rank * ch).toInt()
         val r = (board.left + (file + 1) * cw).toInt()
         val b = (board.top + (rank + 1) * ch).toInt()
-        val ix = ((r - l) * 0.30f).toInt()
-        val iy = ((b - t) * 0.30f).toInt()
+        val ix = ((r - l) * 0.28f).toInt()
+        val iy = ((b - t) * 0.28f).toInt()
         return Rect(l + ix, t + iy, r - ix, b - iy)
     }
 
@@ -457,19 +411,17 @@ object BoardVision {
         var alt = 0
         var total = 0
         var greenish = 0
-        for (rank in 0 until 8) {
-            for (file in 0 until 8) {
-                val cx = (r.left + (file + 0.5f) * cw).toInt().coerceIn(0, bmp.width - 1)
-                val cy = (r.top + (rank + 0.5f) * ch).toInt().coerceIn(0, bmp.height - 1)
-                val c = bmp.getPixel(cx, cy)
-                val red = Color.red(c)
-                val g = Color.green(c)
-                val b = Color.blue(c)
-                val lum = (0.299 * red + 0.587 * g + 0.114 * b).toInt()
-                if ((lum > 95) == ((file + rank) % 2 == 0)) alt++
-                if (g > red + 8 && g > b + 5) greenish++
-                total++
-            }
+        for (rank in 0 until 8) for (file in 0 until 8) {
+            val cx = (r.left + (file + 0.5f) * cw).toInt().coerceIn(0, bmp.width - 1)
+            val cy = (r.top + (rank + 0.5f) * ch).toInt().coerceIn(0, bmp.height - 1)
+            val c = bmp.getPixel(cx, cy)
+            val red = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            val lum = (0.299 * red + 0.587 * g + 0.114 * b).toInt()
+            if ((lum > 95) == ((file + rank) % 2 == 0)) alt++
+            if (g > red + 8 && g > b + 5) greenish++
+            total++
         }
         val pattern = alt.toDouble() / total
         val green = greenish.toDouble() / total
@@ -481,8 +433,7 @@ object BoardVision {
         val rank = square / 8
         val screenFile = if (flipped) 7 - file else file
         val screenRank = if (flipped) rank else 7 - rank
-        val cx = board.left + (screenFile + 0.5f) * board.width() / 8f
-        val cy = board.top + (screenRank + 0.5f) * board.height() / 8f
-        return cx to cy
+        return board.left + (screenFile + 0.5f) * board.width() / 8f to
+            board.top + (screenRank + 0.5f) * board.height() / 8f
     }
 }
