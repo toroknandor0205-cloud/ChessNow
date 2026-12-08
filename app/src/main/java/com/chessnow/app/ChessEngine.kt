@@ -27,8 +27,8 @@ object ChessEngine {
             val board = Board.fromFen(fen)
             val moves = board.generateLegalMoves()
             if (moves.isEmpty()) {
-                val status = if (board.isInCheck()) "Sakkmat" else "Patt"
-                AnalysisResult(status, "Nincs legális lépés")
+                val status = if (board.isInCheck()) "Checkmate" else "Stalemate"
+                AnalysisResult(status, "No legal moves")
             } else {
                 val scored = moves.map { it to scoreMove(board, it) }.sortedByDescending { it.second }
                 val top = scored.take(3)
@@ -47,21 +47,44 @@ object ChessEngine {
                     )
                 }
 
-                val lines = suggestions.map { s ->
-                    if (s.primary) "▶ ${s.san}  ${s.percent}%" else "· ${s.san}  ${s.percent}%"
-                }
-                val side = if (board.whiteToMove) "Fehér" else "Fekete"
+                val best = suggestions.first()
+                val bestLine = formatBest(best)
+                val side = if (board.whiteToMove) "White" else "Black"
                 val evalCp = board.materialEval() / 100.0
                 val sign = if (evalCp >= 0) "+" else ""
+                val evalLine = "Eval ($side): $sign${"%.2f".format(evalCp)}"
 
                 AnalysisResult(
-                    moveText = lines.joinToString("\n"),
-                    evalText = "$side lép · Eval $sign${"%.1f".format(evalCp)}",
+                    moveText = bestLine,
+                    evalText = evalLine,
                     suggestions = suggestions
                 )
             }
         } catch (e: Exception) {
-            AnalysisResult("Érvénytelen FEN", e.message ?: "Parse error")
+            AnalysisResult("Invalid FEN", e.message ?: "Parse error")
+        }
+    }
+
+    /** Chess Reviewer style: "Pawn e2 → e4 (e2e4)" */
+    fun formatBest(s: MoveSuggestion): String {
+        val uci = s.uci
+        if (uci.length < 4) return s.san
+        val from = uci.substring(0, 2)
+        val to = uci.substring(2, 4)
+        val name = when {
+            s.san.startsWith("N") -> "Knight"
+            s.san.startsWith("B") -> "Bishop"
+            s.san.startsWith("R") -> "Rook"
+            s.san.startsWith("Q") -> "Queen"
+            s.san.startsWith("K") -> "King"
+            s.san.startsWith("O-O-O") -> "Queenside castle"
+            s.san.startsWith("O-O") -> "Kingside castle"
+            else -> "Pawn"
+        }
+        return if (name.contains("castle")) {
+            "$name ($uci)"
+        } else {
+            "$name $from → $to ($uci)"
         }
     }
 
@@ -373,6 +396,7 @@ object ChessEngine {
         fun toSanApprox(board: Board): String {
             val piece = board.pieceAt(from) ?: return toUci()
             val p = piece.uppercaseChar()
+            if (isCastle) return if (to % 8 > from % 8) "O-O" else "O-O-O"
             if (p == 'P') {
                 return if (board.pieceAt(to) != null || isEp)
                     "${'a' + from % 8}x${'a' + to % 8}${1 + to / 8}"
