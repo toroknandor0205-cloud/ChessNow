@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ShizukuCapture.init(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -70,11 +71,6 @@ class MainActivity : AppCompatActivity() {
             startOverlayService()
         }
 
-        binding.btnStop.setOnClickListener {
-            stopService(Intent(this, OverlayService::class.java))
-            Toast.makeText(this, "Overlay stopped", Toast.LENGTH_SHORT).show()
-        }
-
         updateShizukuStatus()
     }
 
@@ -96,7 +92,7 @@ class MainActivity : AppCompatActivity() {
                 !Shizuku.pingBinder() -> "Shizuku: NINCS FUTVA — indítsd a Shizuku appot"
                 Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
                     "Shizuku: fut, de nincs engedély — nyomd a Grant Shizuku gombot"
-                else -> "Shizuku: OK — rated meccsekhez kész"
+                else -> "Shizuku: OK — secure capture (rated)"
             }
         } catch (_: Exception) {
             "Shizuku: nincs telepítve"
@@ -128,7 +124,6 @@ class MainActivity : AppCompatActivity() {
             if (launch != null) {
                 startActivity(launch)
             } else {
-                // Open Play Store / download page
                 startActivity(
                     Intent(
                         Intent.ACTION_VIEW,
