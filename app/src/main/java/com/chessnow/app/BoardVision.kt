@@ -1,14 +1,11 @@
 package com.chessnow.app
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
-import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
- * PRIMARY move detection: frame-to-frame RGB delta per square → legal move.
- * Learn freezes board bounds. Accepts weaker matches so FEN actually advances.
+ * Chess Reviewer–style vision:
+ * Learn templates from START → every frame classify all 64 squares → FEN.
  */
 object BoardVision {
 
@@ -20,412 +17,178 @@ object BoardVision {
         val confidence: Float
     )
 
-    private data class Rgb(val r: Double, val g: Double, val b: Double) {
-        fun dist(o: Rgb): Double {
-            val dr = r - o.r; val dg = g - o.g; val db = b - o.b
-            return sqrt(dr * dr + dg * dg + db * db)
-        }
-        val lum: Double get() = 0.299 * r + 0.587 * g + 0.114 * b
-    }
+    private var templates: Templates? = null
+    private var whiteAtBottom = true
+    private var boardLeft = 0
+    private var boardTop = 0
+    private var boardSize = 0
+    private val tracker = Tracker()
 
-    private data class CellDelta(val file: Int, val rank: Int, val dist: Double)
+    private var stableKey: String? = null
+    private var stablePos: CharArray? = null
+    private var pendingKey: String? = null
+    private var pendingCount = 0
 
-    private const val START_FEN =
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    var lastError: String = ""
+        private set
 
-    private var learned = false
-    private var currentFen: String = START_FEN
-    private var boardBounds: Rect? = null
-    private var flippedState = false
-    private var emptyLight = Rgb(190.0, 210.0, 150.0)
-    private var emptyDark = Rgb(90.0, 130.0, 70.0)
-    private var prevColors: Array<Array<Rgb>>? = null
-
-    fun isLearned(): Boolean = learned
-    fun currentPosition(): String = currentFen
+    fun isLearned(): Boolean = templates != null
+    fun currentPosition(): String = tracker.fen(stablePos ?: CharArray(64) { '.' })
 
     fun resetLearn() {
-        learned = false
-        currentFen = START_FEN
-        boardBounds = null
-        prevColors = null
+        templates = null
+        tracker.reset()
+        stableKey = null
+        stablePos = null
+        pendingKey = null
+        pendingCount = 0
+        boardSize = 0
+        lastError = ""
     }
 
     fun learnFromStart(bitmap: Bitmap, flipped: Boolean): Boolean {
-        val region = findBoard(bitmap) ?: fallbackBoard(bitmap)
-        flippedState = flipped
-        boardBounds = Rect(region.bounds)
-        currentFen = START_FEN
-        calibrateEmpty(bitmap, region.bounds)
-        prevColors = readColors(bitmap, region.bounds)
-        learned = true
+        val found = findBoardOn(bitmap)
+        if (found == null) {
+            lastError = "Board not found. Show the full board and try again."
+            return false
+        }
+        boardLeft = found.left
+        boardTop = found.top
+        boardSize = found.size
+        val px = cropBoard(bitmap, found) ?: run {
+            lastError = "Could not crop the board."
+            return false
+        }
+        val small = Vision.downscale(px, found.size)
+        val res = Vision.learn(small)
+        if (res.templates == null) {
+            lastError = res.error ?: "Learn failed. Use START position, no highlights."
+            return false
+        }
+        templates = res.templates
+        whiteAtBottom = if (flipped) !res.whiteBottom else res.whiteBottom
+        tracker.reset()
+        stableKey = Chess.START
+        stablePos = startPos()
+        pendingKey = null
+        pendingCount = 0
+        lastError = ""
         return true
     }
 
     fun analyzeScreenshot(bitmap: Bitmap, preferFlipped: Boolean = false): VisionResult? {
-        val bounds = if (learned && boardBounds != null) {
-            Rect(boardBounds)
+        val tpl = templates
+        if (tpl == null) {
+            lastError = "Learn first on START position"
+            return null
+        }
+
+        var found: BoardFinder.Found? = null
+        if (boardSize > 0) {
+            val s = boardSize
+            if (boardLeft >= 0 && boardTop >= 0 &&
+                boardLeft + s <= bitmap.width && boardTop + s <= bitmap.height
+            ) {
+                val all = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(all, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val sc = BoardFinder.score(all, bitmap.width, bitmap.height, boardLeft, boardTop, s, 4, 0.12f)
+                if (sc >= 0.5f) {
+                    found = BoardFinder.Found(boardLeft, boardTop, s, sc)
+                }
+            }
+        }
+        if (found == null) {
+            found = findBoardOn(bitmap)
+            if (found != null) {
+                boardLeft = found.left
+                boardTop = found.top
+                boardSize = found.size
+            }
+        }
+        if (found == null) {
+            lastError = Vision.lastProblem.ifBlank { "Looking for board…" }
+            return null
+        }
+
+        val px = cropBoard(bitmap, found) ?: return null
+        val small = Vision.downscale(px, found.size)
+        val obs = Vision.readPosition(small, tpl, whiteAtBottom)
+        if (obs == null) {
+            lastError = Vision.lastProblem.ifBlank { "Position misread" }
+            val pos = stablePos
+            if (pos != null) {
+                val fen = tracker.fen(pos)
+                return VisionResult(
+                    fen,
+                    BoardRegion(Rect(found.left, found.top, found.left + found.size, found.top + found.size), !whiteAtBottom),
+                    0.4f
+                )
+            }
+            return null
+        }
+
+        val key = Chess.placement(obs)
+        if (key == stableKey) {
+            pendingKey = null
+            pendingCount = 0
+        } else if (key == pendingKey) {
+            pendingCount++
+            if (pendingCount >= 2) {
+                stableKey = key
+                stablePos = obs
+                pendingKey = null
+                pendingCount = 0
+                tracker.update(obs, whiteAtBottom)
+            }
         } else {
-            val region = findBoard(bitmap) ?: fallbackBoard(bitmap)
-            boardBounds = Rect(region.bounds)
-            Rect(region.bounds)
+            pendingKey = key
+            pendingCount = 1
         }
 
-        val flipped = if (learned) flippedState else preferFlipped
-        val region = BoardRegion(bounds, flipped)
-        val colors = readColors(bitmap, bounds)
-
-        if (!learned) {
-            currentFen = START_FEN
-            flippedState = preferFlipped
-            calibrateEmpty(bitmap, bounds)
-            prevColors = colors
-            learned = true
-            return VisionResult(START_FEN, region.copy(flipped = preferFlipped), 0.6f)
+        val pos = stablePos ?: obs
+        if (stablePos == null) {
+            stablePos = obs
+            stableKey = key
+            tracker.update(obs, whiteAtBottom)
         }
 
-        val prev = prevColors
-        if (prev == null) {
-            prevColors = colors
-            return VisionResult(currentFen, region, 0.9f)
-        }
-
-        val deltas = mutableListOf<CellDelta>()
-        for (rank in 0 until 8) {
-            for (file in 0 until 8) {
-                val d = colors[rank][file].dist(prev[rank][file])
-                if (d >= 12.0) deltas += CellDelta(file, rank, d)
-            }
-        }
-        deltas.sortByDescending { it.dist }
-
-        if (deltas.isNotEmpty()) {
-            val matched = matchMoveFromDeltas(currentFen, deltas, colors, flipped)
-            if (matched != null) {
-                currentFen = matched
-                prevColors = colors
-                return VisionResult(matched, region, 0.95f)
-            }
-        }
-
-        val occ = colorsToOccupancy(colors)
-        val byOcc = matchByOccupancyRelative(currentFen, occ, flipped)
-        if (byOcc != null) {
-            currentFen = byOcc.first
-            prevColors = colors
-            return VisionResult(byOcc.first, region, byOcc.second)
-        }
-
-        // Always refresh baseline so we don't get stuck comparing to ancient frame
-        prevColors = colors
-        return VisionResult(currentFen, region, 0.5f)
+        val fen = tracker.fen(pos)
+        lastError = ""
+        return VisionResult(
+            fen,
+            BoardRegion(Rect(found.left, found.top, found.left + found.size, found.top + found.size), !whiteAtBottom),
+            if (key == stableKey) 0.95f else 0.7f
+        )
     }
 
-    private fun matchMoveFromDeltas(
-        fen: String,
-        deltas: List<CellDelta>,
-        colors: Array<Array<Rgb>>,
-        flipped: Boolean
-    ): String? {
-        return try {
-            val board = ChessEngine.Board.fromFen(fen)
-            val moves = board.generateLegalMoves()
-            if (moves.isEmpty()) return null
-
-            val top = deltas.take(10)
-            val changedSq = top.map { screenToEngineSq(it.file, it.rank, flipped) }.toSet()
-
-            val emptied = mutableSetOf<Int>()
-            val filled = mutableSetOf<Int>()
-            for (c in top) {
-                val sq = screenToEngineSq(c.file, c.rank, flipped)
-                val rgb = colors[c.rank][c.file]
-                val isLight = (c.file + c.rank) % 2 == 0
-                val empty = if (isLight) emptyLight else emptyDark
-                if (empty.dist(rgb) < 28.0) emptied += sq else filled += sq
-            }
-
-            var best: ChessEngine.Move? = null
-            var bestScore = -1
-
-            for (m in moves) {
-                var score = 0
-                if (m.from in changedSq) score += 4
-                if (m.to in changedSq) score += 4
-                if (m.from in emptied) score += 6
-                if (m.to in filled) score += 6
-                if (board.pieceAt(m.to) != null && m.from in emptied) score += 4
-                if (m.from in changedSq && m.to in changedSq) score += 3
-                if (score > bestScore) {
-                    bestScore = score
-                    best = m
-                }
-            }
-
-            // LOW threshold — better to advance FEN than stay on start forever
-            if (best != null && bestScore >= 4) {
-                val copy = board.copy()
-                copy.makeMove(best)
-                return fenAfter(copy)
-            }
-
-            if (emptied.isNotEmpty()) {
-                val cands = moves.filter { it.from in emptied }
-                if (cands.size == 1) {
-                    val copy = board.copy()
-                    copy.makeMove(cands[0])
-                    return fenAfter(copy)
-                }
-                val hit = cands.firstOrNull { it.to in filled }
-                if (hit != null) {
-                    val copy = board.copy()
-                    copy.makeMove(hit)
-                    return fenAfter(copy)
-                }
-                // Any candidate whose from emptied
-                if (cands.isNotEmpty() && bestScore >= 4) {
-                    val copy = board.copy()
-                    copy.makeMove(cands[0])
-                    return fenAfter(copy)
-                }
-            }
-
-            // Both from and to in top changed
-            val both = moves.filter { it.from in changedSq && it.to in changedSq }
-            if (both.size == 1) {
-                val copy = board.copy()
-                copy.makeMove(both[0])
-                return fenAfter(copy)
-            }
-
-            null
-        } catch (_: Exception) {
-            null
+    private fun startPos(): CharArray {
+        val p = CharArray(64) { '.' }
+        val back = "rnbqkbnr"
+        val BACK = "RNBQKBNR"
+        for (f in 0..7) {
+            p[f] = BACK[f]
+            p[8 + f] = 'P'
+            p[48 + f] = 'p'
+            p[56 + f] = back[f]
         }
+        return p
     }
 
-    private fun matchByOccupancyRelative(
-        fen: String,
-        observed: Array<BooleanArray>,
-        flipped: Boolean
-    ): Pair<String, Float>? {
-        return try {
-            val root = ChessEngine.Board.fromFen(fen)
-            val rootDiff = occDiff(occupancyFromFen(root, flipped), observed)
-            if (rootDiff <= 2) return fen to 0.9f
-
-            var bestFen = fen
-            var bestDiff = rootDiff
-            var moved = false
-            val moves = root.generateLegalMoves()
-
-            for (m in moves) {
-                val b = root.copy()
-                b.makeMove(m)
-                val d = occDiff(occupancyFromFen(b, flipped), observed)
-                if (d < bestDiff) {
-                    bestDiff = d
-                    bestFen = fenAfter(b)
-                    moved = true
-                }
-            }
-
-            if (bestDiff > 2) {
-                for (m1 in moves) {
-                    val mid = root.copy()
-                    mid.makeMove(m1)
-                    for (m2 in mid.generateLegalMoves()) {
-                        val end = mid.copy()
-                        end.makeMove(m2)
-                        val d = occDiff(occupancyFromFen(end, flipped), observed)
-                        if (d < bestDiff) {
-                            bestDiff = d
-                            bestFen = fenAfter(end)
-                            moved = true
-                        }
-                    }
-                }
-            }
-
-            // Accept any clear improvement
-            if (moved && bestDiff < rootDiff && bestDiff <= 10) {
-                return bestFen to 0.8f
-            }
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun screenToEngineSq(file: Int, rank: Int, flipped: Boolean): Int {
-        val engFile = if (flipped) 7 - file else file
-        val engRank = if (flipped) rank else 7 - rank
-        return engFile + engRank * 8
-    }
-
-    private fun occupancyFromFen(b: ChessEngine.Board, flipped: Boolean): Array<BooleanArray> {
-        val grid = Array(8) { BooleanArray(8) }
-        for (sq in 0 until 64) {
-            if (b.pieceAt(sq) == null) continue
-            val engFile = sq % 8
-            val engRank = sq / 8
-            val sf = if (flipped) 7 - engFile else engFile
-            val sr = if (flipped) engRank else 7 - engRank
-            grid[sr][sf] = true
-        }
-        return grid
-    }
-
-    private fun colorsToOccupancy(colors: Array<Array<Rgb>>): Array<BooleanArray> {
-        val grid = Array(8) { BooleanArray(8) }
-        for (rank in 0 until 8) for (file in 0 until 8) {
-            grid[rank][file] = isOccupiedColor(colors[rank][file], file, rank)
-        }
-        return grid
-    }
-
-    private fun isOccupiedColor(rgb: Rgb, file: Int, rank: Int): Boolean {
-        val isLight = (file + rank) % 2 == 0
-        val empty = if (isLight) emptyLight else emptyDark
-        val d = empty.dist(rgb)
-        val greenness = rgb.g - maxOf(rgb.r, rgb.b)
-        if (greenness > 12 && d < 25) return false
-        if (rgb.lum > 150 && d > 18) return true
-        if (rgb.lum < 100 && greenness < 12 && d > 16) return true
-        return d >= 24
-    }
-
-    private fun occDiff(a: Array<BooleanArray>, b: Array<BooleanArray>): Int {
-        var d = 0
-        for (r in 0 until 8) for (f in 0 until 8) if (a[r][f] != b[r][f]) d++
-        return d
-    }
-
-    private fun fenAfter(b: ChessEngine.Board): String {
-        val sb = StringBuilder()
-        for (rank in 7 downTo 0) {
-            var empty = 0
-            for (file in 0..7) {
-                val p = b.pieceAt(file + rank * 8)
-                if (p == null) empty++
-                else {
-                    if (empty > 0) { sb.append(empty); empty = 0 }
-                    sb.append(p)
-                }
-            }
-            if (empty > 0) sb.append(empty)
-            if (rank > 0) sb.append('/')
-        }
-        val side = if (b.whiteToMove) "w" else "b"
-        val castle = if (b.castling.isBlank()) "-" else b.castling
-        val ep = if (b.epSquare == null) "-" else {
-            val sq = b.epSquare!!
-            "${'a' + sq % 8}${1 + sq / 8}"
-        }
-        return "$sb $side $castle $ep 0 1"
-    }
-
-    private fun calibrateEmpty(bmp: Bitmap, board: Rect) {
-        val lights = mutableListOf<Rgb>()
-        val darks = mutableListOf<Rgb>()
-        for (rank in 2..5) for (file in 0 until 8) {
-            val rgb = cellMean(bmp, cellRect(board, file, rank))
-            if ((file + rank) % 2 == 0) lights += rgb else darks += rgb
-        }
-        if (lights.isNotEmpty()) {
-            emptyLight = Rgb(lights.map { it.r }.average(), lights.map { it.g }.average(), lights.map { it.b }.average())
-        }
-        if (darks.isNotEmpty()) {
-            emptyDark = Rgb(darks.map { it.r }.average(), darks.map { it.g }.average(), darks.map { it.b }.average())
-        }
-    }
-
-    private fun readColors(bmp: Bitmap, board: Rect): Array<Array<Rgb>> =
-        Array(8) { rank -> Array(8) { file -> cellMean(bmp, cellRect(board, file, rank)) } }
-
-    private fun cellMean(bmp: Bitmap, cell: Rect): Rgb {
-        var rs = 0.0; var gs = 0.0; var bs = 0.0; var n = 0
-        val steps = 5
-        for (i in 1 until steps) for (j in 1 until steps) {
-            val x = (cell.left + i * cell.width() / steps.toFloat()).toInt().coerceIn(0, bmp.width - 1)
-            val y = (cell.top + j * cell.height() / steps.toFloat()).toInt().coerceIn(0, bmp.height - 1)
-            val c = bmp.getPixel(x, y)
-            rs += Color.red(c); gs += Color.green(c); bs += Color.blue(c); n++
-        }
-        if (n == 0) return Rgb(0.0, 0.0, 0.0)
-        return Rgb(rs / n, gs / n, bs / n)
-    }
-
-    private fun cellRect(board: Rect, file: Int, rank: Int): Rect {
-        val cw = board.width() / 8f
-        val ch = board.height() / 8f
-        val l = (board.left + file * cw).toInt()
-        val t = (board.top + rank * ch).toInt()
-        val r = (board.left + (file + 1) * cw).toInt()
-        val b = (board.top + (rank + 1) * ch).toInt()
-        val ix = ((r - l) * 0.28f).toInt()
-        val iy = ((b - t) * 0.28f).toInt()
-        return Rect(l + ix, t + iy, r - ix, b - iy)
-    }
-
-    fun findBoard(bitmap: Bitmap): BoardRegion? {
+    private fun findBoardOn(bitmap: Bitmap): BoardFinder.Found? {
         val w = bitmap.width
         val h = bitmap.height
-        var best: Rect? = null
-        var bestScore = 0.0
-        val minSize = min(w, h) * 2 / 5
-        var size = min(w, h)
-        while (size >= minSize) {
-            val step = (size / 10).coerceAtLeast(6)
-            var top = 0
-            while (top + size <= h) {
-                var left = 0
-                while (left + size <= w) {
-                    val r = Rect(left, top, left + size, top + size)
-                    val s = boardScore(bitmap, r)
-                    if (s > bestScore) {
-                        bestScore = s
-                        best = Rect(r)
-                    }
-                    left += step
-                }
-                top += step
-            }
-            size = (size * 0.88).toInt()
-        }
-        return if (best != null && bestScore > 0.40) BoardRegion(best) else null
+        val all = IntArray(w * h)
+        bitmap.getPixels(all, 0, w, 0, 0, w, h)
+        return BoardFinder.find(all, w, h)
     }
 
-    private fun fallbackBoard(bitmap: Bitmap): BoardRegion {
-        val w = bitmap.width
-        val h = bitmap.height
-        val size = min(w, (h * 0.72).toInt())
-        val left = (w - size) / 2
-        val top = (h * 0.06).toInt().coerceAtMost(h - size)
-        return BoardRegion(Rect(left, top, left + size, top + size))
-    }
-
-    private fun boardScore(bmp: Bitmap, r: Rect): Double {
-        val cw = r.width() / 8f
-        val ch = r.height() / 8f
-        var alt = 0
-        var total = 0
-        var greenish = 0
-        for (rank in 0 until 8) for (file in 0 until 8) {
-            val cx = (r.left + (file + 0.5f) * cw).toInt().coerceIn(0, bmp.width - 1)
-            val cy = (r.top + (rank + 0.5f) * ch).toInt().coerceIn(0, bmp.height - 1)
-            val c = bmp.getPixel(cx, cy)
-            val red = Color.red(c)
-            val g = Color.green(c)
-            val b = Color.blue(c)
-            val lum = (0.299 * red + 0.587 * g + 0.114 * b).toInt()
-            if ((lum > 95) == ((file + rank) % 2 == 0)) alt++
-            if (g > red + 8 && g > b + 5) greenish++
-            total++
-        }
-        val pattern = alt.toDouble() / total
-        val green = greenish.toDouble() / total
-        return (if (pattern < 0.5) pattern else 0.5) * 0.55 + green * 0.45
+    private fun cropBoard(bitmap: Bitmap, f: BoardFinder.Found): IntArray? {
+        val s = f.size
+        if (s < Vision.B / 2) return null
+        if (f.left < 0 || f.top < 0 || f.left + s > bitmap.width || f.top + s > bitmap.height) return null
+        val px = IntArray(s * s)
+        bitmap.getPixels(px, 0, s, f.left, f.top, s, s)
+        return px
     }
 
     fun squareToScreen(board: Rect, square: Int, flipped: Boolean): Pair<Float, Float> {
@@ -433,7 +196,8 @@ object BoardVision {
         val rank = square / 8
         val screenFile = if (flipped) 7 - file else file
         val screenRank = if (flipped) rank else 7 - rank
-        return board.left + (screenFile + 0.5f) * board.width() / 8f to
-            board.top + (screenRank + 0.5f) * board.height() / 8f
+        val cx = board.left + (screenFile + 0.5f) * board.width() / 8f
+        val cy = board.top + (screenRank + 0.5f) * board.height() / 8f
+        return cx to cy
     }
 }
