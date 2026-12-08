@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Lebegő sakkelemző · auto mód"
+            android:text="Lebegő sakkelemző · Shizuku rated support"
             android:textColor="@color/text_secondary"
             android:textSize="15sp" />
 
@@ -39,7 +39,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Automatikus mód"
+            android:text="Rated meccs (Elo) — Shizuku"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -47,17 +47,52 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:lineSpacingExtra="4dp"
-            android:text="1. Overlay engedély BE\n2. Start → buborék megjelenik\n3. Nyisd a chess.com-ot (egész tábla látszódjon)\n4. START állásban nyomj Learn-t (képernyő engedély)\n5. Játsz. A tábla automatikusan frissül, a best move magától változik.\n\nFlip = melyik oldal alul\nTurn = ki lép\nElo = erősség szint\nSave = debug kép Pictures/ChessNow\nStop = csak a menü tűnik el (buborék + nyilak maradnak)\n\nRated (Elo) meccseken a chess.com FLAG_SECURE-rel feketére festheti a képet – bot / unrated / puzzle / analysis board működik."
+            android:text="1. Telepítsd a Shizuku appot\n2. Android 11+: Fejlesztői opciók → Vezeték nélküli hibakeresés → Shizuku indítás\n3. ChessNow-ban: Grant Shizuku\n4. Overlay engedély + Start\n5. chess.com START állás → Learn\n\nShizuku shell screencap látja a FLAG_SECURE táblát is (rated)."
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvShizukuStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Shizuku: —"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenShizuku"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:text="Open / Install Shizuku"
+            app:cornerRadius="12dp"
+            app:strokeColor="@color/primary" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnShizuku"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="8dp"
+            android:text="Grant Shizuku Access"
+            app:backgroundTint="@color/primary"
+            app:cornerRadius="12dp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="16dp"
+            android:background="@color/divider" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnPermission"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="32dp"
             android:text="@string/grant_permission"
             app:backgroundTint="@color/primary"
             app:cornerRadius="12dp" />
