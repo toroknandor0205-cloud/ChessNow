@@ -12,7 +12,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -45,26 +44,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
+/**
+ * Floating overlay like Chess Reviewer: top text panel only (no board arrows).
+ * Format:
+ *   White to move
+ *   Best: Pawn e2 → e4 (e2e4)
+ *   Eval (White): +0.30
+ */
 class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var panelView: View? = null
     private var panelBinding: OverlayPanelBinding? = null
-    private var arrowView: ArrowOverlayView? = null
     private var isPanelVisible = false
 
     private var currentFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     private var lastAnalyzedFen: String? = null
     private var flipped = false
     private var whiteToMove = true
-    private var lastBoardRect: Rect? = null
     private var autoMode = false
     private var analyzing = false
 
-    /** Elo tiers for our lightweight engine (not real Stockfish Elo). */
     private val eloTiers = listOf(800, 1200, 1600, 2000, 2400)
-    private var eloIndex = 4 // full strength by default
+    private var eloIndex = 4
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -120,9 +123,9 @@ class OverlayService : Service() {
             }
             if (code == Activity.RESULT_OK && data != null) {
                 setupProjectionOnce(code, data)
-                Toast.makeText(this, "Képernyő OK – nyomj Learn-t a START álláson", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Screen OK — tap Learn on START position", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Képernyő engedély elutasítva", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Screen permission denied", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -140,7 +143,7 @@ class OverlayService : Service() {
         val mp = try {
             mpm.getMediaProjection(resultCode, data)
         } catch (e: Exception) {
-            Toast.makeText(this, "Engedély lejárt – Learn újra", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Permission expired — Learn again", Toast.LENGTH_LONG).show()
             return
         } ?: return
 
@@ -170,7 +173,7 @@ class OverlayService : Service() {
                 imageReader!!.surface, null, mainHandler
             )
         } catch (e: Exception) {
-            Toast.makeText(this, "Rögzítés indítása sikertelen", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Capture failed to start", Toast.LENGTH_SHORT).show()
             teardownCapture()
             mediaProjection = null
             return
@@ -220,7 +223,6 @@ class OverlayService : Service() {
         }
     }
 
-    /** True if screenshot is mostly black (FLAG_SECURE on rated games). */
     private fun isMostlyBlack(bmp: Bitmap): Boolean {
         val stepX = (bmp.width / 12).coerceAtLeast(1)
         val stepY = (bmp.height / 12).coerceAtLeast(1)
@@ -303,25 +305,9 @@ class OverlayService : Service() {
             bubbleView = container
             windowManager.addView(container, params)
         } catch (e: Exception) {
-            Toast.makeText(this, "Overlay hiba: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
             stopSelf()
         }
-    }
-
-    private fun ensureArrowOverlay() {
-        if (arrowView != null) return
-        val v = ArrowOverlayView(this)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        windowManager.addView(v, params)
-        arrowView = v
     }
 
     private fun togglePanel() {
@@ -338,9 +324,7 @@ class OverlayService : Service() {
             panelBinding!!.btnAnalyze.setOnClickListener { onLearn() }
             panelBinding!!.btnFlip.setOnClickListener {
                 flipped = !flipped
-                arrowView?.flipped = flipped
-                arrowView?.invalidate()
-                Toast.makeText(this, if (flipped) "Flip ON (fekete alul)" else "Flip OFF (fehér alul)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (flipped) "Flip ON (black bottom)" else "Flip OFF (white bottom)", Toast.LENGTH_SHORT).show()
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnTurn.setOnClickListener {
@@ -356,7 +340,7 @@ class OverlayService : Service() {
             }
             panelBinding!!.btnSave.setOnClickListener { saveDebugScreenshot() }
             panelBinding!!.btnStop.setOnClickListener {
-                // Chess Reviewer style: Stop only hides menu, keeps bubble + arrows + auto
+                // Chess Reviewer: Stop only hides the menu; bubble stays
                 hidePanel()
             }
 
@@ -375,14 +359,14 @@ class OverlayService : Service() {
             windowManager.addView(root, params)
             isPanelVisible = true
             panelBinding!!.tvHint.text = if (autoMode) {
-                if (whiteToMove) "White to move · auto" else "Black to move · auto"
+                if (whiteToMove) "White to move" else "Black to move"
             } else {
-                "START állás → Learn (majd auto megy)"
+                "START position → Learn"
             }
             panelBinding!!.tvResult.text = "Best: —"
-            panelBinding!!.tvEval.text = "Eval: — · Elo ~${eloTiers[eloIndex]}"
+            panelBinding!!.tvEval.text = "Eval: —"
         } catch (e: Exception) {
-            Toast.makeText(this, "Panel hiba: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Panel error: ${e.message}", Toast.LENGTH_LONG).show()
             e.printStackTrace()
         }
     }
@@ -398,11 +382,10 @@ class OverlayService : Service() {
 
     private fun onLearn() {
         if (mediaProjection == null || !captureReady) {
-            panelBinding?.tvHint?.text = "Képernyő engedély kell…"
+            panelBinding?.tvHint?.text = "Need screen permission…"
             ensureProjectionOrRequest()
             return
         }
-        // First Learn calibrates + starts continuous mode (Chess Reviewer style)
         autoMode = true
         panelBinding?.tvHint?.text = "Thinking…"
         runOneAnalysis()
@@ -429,17 +412,12 @@ class OverlayService : Service() {
         if (analyzing) return
         if (mediaProjection == null || !captureReady) return
         analyzing = true
-        if (panelBinding?.tvHint?.text?.contains("Thinking") != true) {
-            // keep existing best until new one arrives
-        } else {
-            panelBinding?.tvHint?.text = "Thinking…"
-        }
 
         scope.launch {
             try {
                 val bmp = withContext(Dispatchers.IO) { captureScreen() }
                 if (bmp == null) {
-                    panelBinding?.tvHint?.text = "Kép hiba – Learn újra"
+                    panelBinding?.tvHint?.text = "Capture error — Learn again"
                     stopAuto()
                     teardownCapture()
                     try { mediaProjection?.stop() } catch (_: Exception) {}
@@ -449,11 +427,10 @@ class OverlayService : Service() {
                 }
 
                 if (isMostlyBlack(bmp)) {
-                    panelBinding?.tvHint?.text = "Fekete kép (rated / FLAG_SECURE)"
+                    panelBinding?.tvHint?.text = "Black screen (rated / FLAG_SECURE)"
                     panelBinding?.tvResult?.text = "Best: —"
                     panelBinding?.tvEval?.text =
-                        "Rated meccsen a chess.com blokkolja a képernyőt. Bot / unrated / puzzle működik."
-                    arrowView?.arrows = emptyList()
+                        "Rated games block capture. Use bot / unrated / puzzle."
                     return@launch
                 }
 
@@ -461,18 +438,16 @@ class OverlayService : Service() {
                     BoardVision.analyzeScreenshot(bmp, flipped)
                 }
                 if (vision == null) {
-                    panelBinding?.tvHint?.text = "Tábla nem látszik"
+                    panelBinding?.tvHint?.text = "Board not found"
                     return@launch
                 }
 
-                lastBoardRect = vision.board.bounds
-                var fen = updateFenSide(vision.fen, whiteToMove)
+                val fen = updateFenSide(vision.fen, whiteToMove)
                 currentFen = fen
 
-                // Skip re-engine if FEN unchanged
-                if (fen == lastAnalyzedFen && arrowView?.arrows?.isNotEmpty() == true) {
+                if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best: Pawn") == true) {
                     panelBinding?.tvHint?.text =
-                        if (whiteToMove) "White to move · auto" else "Black to move · auto"
+                        if (whiteToMove) "White to move" else "Black to move"
                     return@launch
                 }
                 lastAnalyzedFen = fen
@@ -481,39 +456,26 @@ class OverlayService : Service() {
                     ChessEngine.analyze(fen)
                 }
 
-                // Apply Elo tier: at lower elo, shuffle / pick weaker from top moves
                 val suggestions = applyEloFilter(result.suggestions)
-
                 val best = suggestions.firstOrNull()
                 val bestText = if (best != null) {
-                    "Best: ${prettyMove(best.san, best.uci)} (${best.uci})"
+                    "Best: ${ChessEngine.formatBest(best)}"
                 } else {
                     "Best: —"
                 }
-                val side = if (whiteToMove) "White" else "Black"
-                val evalLine = result.evalText
-                    .replace("Fehér lép · Eval", "Eval ($side):")
-                    .replace("Fekete lép · Eval", "Eval ($side):")
 
                 panelBinding?.tvHint?.text =
-                    if (whiteToMove) "White to move · auto" else "Black to move · auto"
+                    if (whiteToMove) "White to move" else "Black to move"
                 panelBinding?.tvResult?.text = bestText
-                panelBinding?.tvEval?.text = "$evalLine · Elo ~${eloTiers[eloIndex]}"
-
-                ensureArrowOverlay()
-                arrowView?.boardRect = vision.board.bounds
-                arrowView?.flipped = flipped
-                arrowView?.arrows = suggestions.map {
-                    ArrowHint(it.from, it.to, it.percent, it.primary)
-                }
+                panelBinding?.tvEval?.text = result.evalText
             } catch (e: Exception) {
                 val msg = e.message ?: ""
                 panelBinding?.tvHint?.text = when {
                     msg.contains("MediaProjection", true) ||
                         msg.contains("resultData", true) ||
                         msg.contains("VirtualDisplay", true) ->
-                        "Engedély lejárt – Learn újra"
-                    else -> "Próbáld újra Learn-nel"
+                        "Permission expired — Learn again"
+                    else -> "Try Learn again"
                 }
                 e.printStackTrace()
                 stopAuto()
@@ -530,7 +492,6 @@ class OverlayService : Service() {
         all: List<ChessEngine.MoveSuggestion>
     ): List<ChessEngine.MoveSuggestion> {
         if (all.isEmpty()) return all
-        // Higher index = stronger. At low elo pick from weaker set.
         val keep = when (eloIndex) {
             0 -> 1
             1 -> 2
@@ -539,7 +500,6 @@ class OverlayService : Service() {
             else -> 3
         }
         val pool = all.take(keep.coerceAtLeast(1))
-        // At low elo, prefer non-primary occasionally
         return if (eloIndex <= 1 && pool.size > 1) {
             val weak = pool.last()
             listOf(weak.copy(primary = true, percent = 55)) +
@@ -549,30 +509,11 @@ class OverlayService : Service() {
         }
     }
 
-    private fun prettyMove(san: String, uci: String): String {
-        // "e4" / "Nf3" already fine; add piece word when it's a pawn push shown as e2e4 style
-        if (san.length <= 3 && san[0].isLowerCase()) return "Pawn $san"
-        return when {
-            san.startsWith("N") -> "Knight ${san.drop(1)}"
-            san.startsWith("B") -> "Bishop ${san.drop(1)}"
-            san.startsWith("R") -> "Rook ${san.drop(1)}"
-            san.startsWith("Q") -> "Queen ${san.drop(1)}"
-            san.startsWith("K") -> "King ${san.drop(1)}"
-            else -> san
-        }.let { label ->
-            if (uci.length >= 4) {
-                val from = uci.substring(0, 2)
-                val to = uci.substring(2, 4)
-                "$label  $from → $to"
-            } else label
-        }
-    }
-
     private fun saveDebugScreenshot() {
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { captureScreen() }
             if (bmp == null) {
-                Toast.makeText(this@OverlayService, "Nincs kép a mentéshez", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@OverlayService, "No image to save", Toast.LENGTH_SHORT).show()
                 return@launch
             }
             withContext(Dispatchers.IO) {
@@ -595,7 +536,7 @@ class OverlayService : Service() {
                     e.printStackTrace()
                 }
             }
-            Toast.makeText(this@OverlayService, "Mentve: Pictures/ChessNow", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@OverlayService, "Saved: Pictures/ChessNow", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -639,8 +580,6 @@ class OverlayService : Service() {
         super.onDestroy()
         stopAuto()
         hidePanel()
-        arrowView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
-        arrowView = null
         bubbleView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         bubbleView = null
         teardownCapture()
