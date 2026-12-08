@@ -55,11 +55,11 @@ class OverlayService : Service() {
     private var currentFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     private var lastAnalyzedFen: String? = null
     private var flipped = false
-    private var whiteToMove = true
+    /** Only used when user taps Turn to force side; otherwise FEN side wins. */
+    private var forceSide: Boolean? = null
     private var autoMode = false
     private var analyzing = false
 
-    // null = full Stockfish strength
     private val eloTiers = listOf(1200, 1600, 2000, 2400, 2800, null)
     private var eloIndex = 2
 
@@ -97,7 +97,6 @@ class OverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleX = dp(16)
         bubbleY = dp(120)
-        // Warm up Stockfish in background
         scope.launch(Dispatchers.IO) {
             try { StockfishEngine.ensureStarted(this@OverlayService) } catch (_: Exception) {}
         }
@@ -331,6 +330,7 @@ class OverlayService : Service() {
             panelBinding!!.btnFlip.setOnClickListener {
                 flipped = !flipped
                 BoardVision.resetLearn()
+                forceSide = null
                 Toast.makeText(
                     this,
                     if (flipped) "Flip ON - Learn again on START" else "Flip OFF - Learn again on START",
@@ -340,9 +340,13 @@ class OverlayService : Service() {
                 panelBinding!!.tvHint.text = "START position -> Learn"
             }
             panelBinding!!.btnTurn.setOnClickListener {
-                whiteToMove = !whiteToMove
-                currentFen = updateFenSide(currentFen, whiteToMove)
-                panelBinding!!.tvHint.text = if (whiteToMove) "White to move" else "Black to move"
+                val parts = currentFen.trim().split("\\s+".toRegex())
+                val nowWhite = parts.getOrNull(1) != "b"
+                forceSide = !nowWhite
+                currentFen = updateFenSide(currentFen, forceSide == true)
+                lastAnalyzedFen = null
+                panelBinding!!.tvHint.text =
+                    if (forceSide == true) "White to move (forced)" else "Black to move (forced)"
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnElo.setOnClickListener {
@@ -350,6 +354,7 @@ class OverlayService : Service() {
                 val e = eloTiers[eloIndex]
                 val msg = if (e == null) "Stockfish: FULL strength" else "Stockfish Elo ~$e"
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                lastAnalyzedFen = null
                 if (autoMode) runOneAnalysis()
             }
             panelBinding!!.btnSave.setOnClickListener { saveDebugScreenshot() }
@@ -391,11 +396,7 @@ class OverlayService : Service() {
             windowManager.addView(root, params)
             isPanelVisible = true
             panelBinding!!.tvHint.text =
-                if (BoardVision.isLearned()) {
-                    if (whiteToMove) "White to move" else "Black to move"
-                } else {
-                    "START position -> Learn (once)"
-                }
+                if (BoardVision.isLearned()) "Tracking board…" else "START position -> Learn (once)"
             panelBinding!!.tvResult.text = "Best: -"
             panelBinding!!.tvEval.text = "Eval: -"
         } catch (e: Exception) {
@@ -420,6 +421,8 @@ class OverlayService : Service() {
             ensureProjectionOrRequest()
             return
         }
+        forceSide = null
+        lastAnalyzedFen = null
         panelBinding?.tvHint?.text = if (shizukuOk) "Learning (Shizuku)..." else "Learning piece set..."
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { captureScreen() }
@@ -450,7 +453,7 @@ class OverlayService : Service() {
         autoJob?.cancel()
         autoJob = scope.launch {
             while (isActive && autoMode) {
-                delay(1400)
+                delay(1200)
                 if (!analyzing && autoMode) runOneAnalysis()
             }
         }
@@ -460,6 +463,11 @@ class OverlayService : Service() {
         autoMode = false
         autoJob?.cancel()
         autoJob = null
+    }
+
+    private fun sideFromFen(fen: String): Boolean {
+        val parts = fen.trim().split("\\s+".toRegex())
+        return parts.getOrNull(1) != "b"
     }
 
     private fun runOneAnalysis() {
@@ -496,18 +504,25 @@ class OverlayService : Service() {
                     return@launch
                 }
 
-                val fen = updateFenSide(vision.fen, whiteToMove)
+                // FEN from vision is source of truth; Turn only forces side if set
+                var fen = vision.fen
+                if (forceSide != null) {
+                    fen = updateFenSide(fen, forceSide == true)
+                }
                 currentFen = fen
+
+                val white = sideFromFen(fen)
+                val sideLabel = if (white) "White to move" else "Black to move"
 
                 if (fen == lastAnalyzedFen && panelBinding?.tvResult?.text?.startsWith("Best:") == true
                     && panelBinding?.tvResult?.text != "Best: -"
                 ) {
-                    panelBinding?.tvHint?.text =
-                        if (whiteToMove) "White to move" else "Black to move"
+                    panelBinding?.tvHint?.text = sideLabel
                     return@launch
                 }
                 lastAnalyzedFen = fen
 
+                panelBinding?.tvHint?.text = "Analyzing…"
                 val eloTarget = eloTiers[eloIndex]
                 val result = withContext(Dispatchers.IO) {
                     ChessEngine.analyze(fen, this@OverlayService, eloTarget)
@@ -522,8 +537,7 @@ class OverlayService : Service() {
                     "Best: -"
                 }
 
-                panelBinding?.tvHint?.text =
-                    if (whiteToMove) "White to move" else "Black to move"
+                panelBinding?.tvHint?.text = sideLabel
                 panelBinding?.tvResult?.text = bestText
                 panelBinding?.tvEval?.text = result.evalText
             } catch (e: Exception) {
