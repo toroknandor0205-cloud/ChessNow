@@ -45,22 +45,6 @@ jobs:
             wc -l "$DIR/$f"
           done
 
-          # Optional protected-content flag (ignored if missing on device)
-          if ! grep -q setAllowProtected "$DIR/DisplayCapture.kt"; then
-            python3 -c "
-from pathlib import Path
-p=Path('$DIR/DisplayCapture.kt')
-t=p.read_text()
-t=t.replace(
-  'call(builder, \"setCaptureSecureLayers\", true)',
-  'call(builder, \"setCaptureSecureLayers\", true)\\n        call(builder, \"setAllowProtected\", true)',
-  1)
-p.write_text(t)
-print('patched setAllowProtected')
-"
-          fi
-
-          # BoardFinder must already be in repo (not placeholder)
           test -f "$DIR/BoardFinder.kt"
           ! grep -q PLACEHOLDER "$DIR/BoardFinder.kt"
           grep -q 'object BoardFinder' "$DIR/BoardFinder.kt"
@@ -106,7 +90,6 @@ print('patched setAllowProtected')
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           ls -lh "$APK"
           unzip -t "$APK"
-          # Artifact is the APK itself (not a nested path)
           cp "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
           ls -lh "$GITHUB_WORKSPACE/ChessNow.apk"
 
