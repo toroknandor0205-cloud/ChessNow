@@ -94,6 +94,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ShizukuCapture.init(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleX = dp(16)
         bubbleY = dp(120)
@@ -187,11 +188,22 @@ class OverlayService : Service() {
     }
 
     private fun captureScreen(): Bitmap? {
+        // Rated / FLAG_SECURE: only the Shizuku SecureShot path can see the board.
+        // MediaProjection is always black on those screens — never fall back to it.
         if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try { ShizukuCapture.capture() } catch (e: Exception) {
-                e.printStackTrace(); null
+            val viaShizuku = try {
+                ShizukuCapture.capture()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
             }
-            if (viaShizuku != null) return viaShizuku
+            if (viaShizuku != null && !isMostlyBlack(viaShizuku)) {
+                return viaShizuku
+            }
+            if (viaShizuku != null) {
+                try { viaShizuku.recycle() } catch (_: Exception) {}
+            }
+            return null
         }
 
         if (!captureReady || imageReader == null || mediaProjection == null) return null
@@ -437,15 +449,25 @@ class OverlayService : Service() {
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { captureScreen() }
             if (bmp == null) {
-                panelBinding?.tvHint?.text = "Capture error - try again"
+                val err = if (ShizukuCapture.isAvailable()) {
+                    ShizukuCapture.lastError.ifBlank { "Shizuku capture failed" }
+                } else {
+                    "Capture error - try again"
+                }
+                panelBinding?.tvHint?.text = err.take(90)
+                panelBinding?.tvEval?.text = if (ShizukuCapture.isAvailable()) {
+                    "Rated needs Shizuku secure capture"
+                } else {
+                    "Start Shizuku + Grant for rated"
+                }
                 if (!ShizukuCapture.isAvailable()) ensureProjectionOrRequest()
                 return@launch
             }
             if (isMostlyBlack(bmp)) {
                 panelBinding?.tvHint?.text = "Black screen (rated)"
-                panelBinding?.tvEval?.text =
-                    if (ShizukuCapture.isAvailable()) "Shizuku still black - restart Shizuku"
-                    else "Start Shizuku + Grant for rated games"
+                panelBinding?.tvEval?.text = ShizukuCapture.lastError.ifBlank {
+                    "secure layers still black"
+                }.take(90)
                 return@launch
             }
             val ok = withContext(Dispatchers.Default) {
@@ -499,16 +521,20 @@ class OverlayService : Service() {
             try {
                 val bmp = withContext(Dispatchers.IO) { captureScreen() }
                 if (bmp == null) {
-                    panelBinding?.tvHint?.text = "Capture error - Learn again"
+                    panelBinding?.tvHint?.text = (
+                        if (ShizukuCapture.isAvailable())
+                            ShizukuCapture.lastError.ifBlank { "Shizuku capture failed" }
+                        else "Capture error - Learn again"
+                    ).take(90)
                     return@launch
                 }
 
                 if (isMostlyBlack(bmp)) {
-                    panelBinding?.tvHint?.text = "Black screen (rated / FLAG_SECURE)"
+                    panelBinding?.tvHint?.text = "Black screen (rated)"
                     panelBinding?.tvResult?.text = "Best: -"
-                    panelBinding?.tvEval?.text =
-                        if (ShizukuCapture.isAvailable()) "Shizuku still black"
-                        else "Start Shizuku for rated games"
+                    panelBinding?.tvEval?.text = ShizukuCapture.lastError.ifBlank {
+                        "secure layers still black"
+                    }.take(90)
                     return@launch
                 }
 
