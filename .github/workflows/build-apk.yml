@@ -17,12 +17,12 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: true
 
       - name: Port Vision + BoardFinder + DisplayCapture from Chess Reviewer
@@ -41,11 +41,6 @@ jobs:
             grep -q 'package com.chessnow.app' "$DIR/$f"
           done
 
-          if ! grep -q setAllowProtected "$DIR/DisplayCapture.kt"; then
-            sed -i 's/setCaptureSecureLayers", true)/setCaptureSecureLayers", true)\n        call(builder, "setAllowProtected", true)/' \
-              "$DIR/DisplayCapture.kt" || true
-          fi
-
           if [ ! -f "$AIDL/ISecureShot.aidl" ]; then
             curl -sL "$AIDL_BASE/ISecureShot.aidl" \
               | sed 's/package com.example.chessreviewer;/package com.chessnow.app;/' \
@@ -60,7 +55,7 @@ jobs:
 
       - name: Patch OverlayService for Shizuku secure path
         run: |
-          python3 <<'PY'
+          python3 -c '
 from pathlib import Path
 p = Path("app/src/main/java/com/chessnow/app/OverlayService.kt")
 t = p.read_text()
@@ -77,8 +72,7 @@ needle = """        if (ShizukuCapture.isAvailable()) {
             }
             if (viaShizuku != null) return viaShizuku
         }"""
-repl = """        // Never fall back to MediaProjection when Shizuku is available — always black on rated.
-        if (ShizukuCapture.isAvailable()) {
+repl = """        if (ShizukuCapture.isAvailable()) {
             val viaShizuku = try {
                 ShizukuCapture.capture()
             } catch (e: Exception) {
@@ -96,24 +90,20 @@ repl = """        // Never fall back to MediaProjection when Shizuku is availabl
 if needle in t:
     t = t.replace(needle, repl)
     print("patched captureScreen")
-elif "Never fall back to MediaProjection" in t:
-    print("captureScreen already patched")
-else:
-    print("WARNING: captureScreen pattern not found")
 t = t.replace(
-    'if (ShizukuCapture.isAvailable()) "Shizuku still black - restart Shizuku"',
-    'if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { "secure still black" }',
+    "if (ShizukuCapture.isAvailable()) \\"Shizuku still black - restart Shizuku\\"",
+    "if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { \\"secure still black\\" }",
 )
 t = t.replace(
-    'if (ShizukuCapture.isAvailable()) "Shizuku still black"',
-    'if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { "secure still black" }',
+    "if (ShizukuCapture.isAvailable()) \\"Shizuku still black\\"",
+    "if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { \\"secure still black\\" }",
 )
 p.write_text(t)
 assert "ShizukuCapture.init" in t
 print("OverlayService OK", len(t))
-PY
+'
 
-      - name: Embed Stockfish (arm64 only — smaller APK)
+      - name: Embed Stockfish (arm64 only)
         run: |
           set -e
           mkdir -p app/src/main/jniLibs/arm64-v8a
