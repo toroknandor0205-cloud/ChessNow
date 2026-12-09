@@ -7,8 +7,8 @@ import android.os.Build
 import java.lang.reflect.Method
 
 /**
- * Display capture with FLAG_SECURE layers (runs inside Shizuku process).
- * Routes: ScreenCapture (API 31+), SurfaceControl (API 30+), screencap last.
+ * One display capture, one route per Android generation.
+ * Runs inside the Shizuku process. Uses setCaptureSecureLayers(true).
  */
 object DisplayCapture {
 
@@ -72,9 +72,8 @@ object DisplayCapture {
     private fun looksBlack(b: Bitmap): Boolean = try {
         val w = b.width
         val h = b.height
-        if (w < 32 || h < 32) {
-            false
-        } else {
+        if (w < 32 || h < 32) false
+        else {
             var dark = 0
             var n = 0
             var y = 0
@@ -95,48 +94,40 @@ object DisplayCapture {
     }
 
     private fun viaScreenCapture(w: Int, h: Int): Bitmap {
-        val scClass = Class.forName("android.window.ScreenCapture")
+        val screenCapture = Class.forName("android.window.ScreenCapture")
         val argsClass = Class.forName("android.window.ScreenCapture\$CaptureArgs")
         val listenerClass = Class.forName("android.window.ScreenCapture\$ScreenCaptureListener")
+
         val args = buildCaptureArgs(w, h)
+        val listener = screenCapture.getMethod("createSyncCaptureListener").invoke(null)
+            ?: error("no screen capture listener")
+        val wms = Class.forName("android.view.WindowManagerGlobal")
+            .getMethod("getWindowManagerService")
+            .invoke(null)
+            ?: error("window manager service is not reachable")
 
-        val methods = scClass.methods.filter {
-            it.name == "captureDisplay" &&
-                (it.parameterTypes.size == 2 || it.parameterTypes.size == 3)
-        }
-        val sync = Object()
-        var buffer: Any? = null
-        var err: Throwable? = null
-
-        val listener = java.lang.reflect.Proxy.newProxyInstance(
-            listenerClass.classLoader,
-            arrayOf(listenerClass)
-        ) { _, method, a ->
-            if (method.name == "onScreenCaptureComplete" || method.name.contains("Complete")) {
-                synchronized(sync) {
-                    buffer = a?.getOrNull(0)
-                    err = a?.getOrNull(1) as? Throwable
-                    sync.notifyAll()
+        val entry = wms.javaClass.methods.firstOrNull { m ->
+            m.name == "captureDisplay" &&
+                m.parameterTypes.size in 2..3 &&
+                m.parameterTypes.all { p ->
+                    p == Int::class.javaPrimitiveType ||
+                        p.isAssignableFrom(argsClass) ||
+                        p.isAssignableFrom(listenerClass)
                 }
-            }
-            null
-        }
+        } ?: error("this build has no captureDisplay entry point")
 
-        val m = methods.firstOrNull { it.parameterTypes.size == 2 }
-            ?: methods.firstOrNull { it.parameterTypes.size == 3 }
-            ?: error("this build has no captureDisplay entry point")
-
-        synchronized(sync) {
-            if (m.parameterTypes.size == 2) {
-                m.invoke(null, args, listener)
-            } else {
-                m.invoke(null, 0, args, listener)
+        val invocation = entry.parameterTypes.map { p ->
+            when {
+                p == Int::class.javaPrimitiveType -> 0
+                p.isAssignableFrom(listenerClass) -> listener
+                else -> args
             }
-            sync.wait(4000)
-        }
-        if (err != null) throw err!!
-        val buf = buffer ?: error("the system returned no frame")
-        return toBitmap(buf)
+        }.toTypedArray()
+        entry.invoke(wms, *invocation)
+
+        val buffer = listener.javaClass.getMethod("getBuffer").invoke(listener)
+            ?: error("the system returned no frame")
+        return toBitmap(buffer)
     }
 
     private fun buildCaptureArgs(w: Int, h: Int): Any {
@@ -145,27 +136,41 @@ object DisplayCapture {
         call(builder, "setSourceCrop", Rect(0, 0, w, h))
         call(builder, "setFrameScale", 1.0f)
         call(builder, "setCaptureSecureLayers", true)
-        call(builder, "setAllowProtected", true)
+        try { call(builder, "setAllowProtected", true) } catch (_: Throwable) {}
         val build = builderClass.methods.first { it.name == "build" && it.parameterTypes.isEmpty() }
-        return build.invoke(builder)
+        return build.invoke(builder)!!
     }
 
     private fun viaSurfaceControl(w: Int, h: Int): Bitmap {
         val surfaceControl = Class.forName("android.view.SurfaceControl")
-        val builderClass = Class.forName("android.view.SurfaceControl\$DisplayCaptureArgs\$Builder")
+        val token = try {
+            surfaceControl.getMethod("getInternalDisplayToken").invoke(null)
+        } catch (_: Throwable) {
+            null
+        } ?: run {
+            val ids = surfaceControl.getMethod("getPhysicalDisplayIds").invoke(null) as LongArray
+            surfaceControl.getMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType)
+                .invoke(null, ids[0])
+        } ?: error("no display token")
 
-        val displayToken = displayToken()
-        val builderCtor = builderClass.constructors.first {
-            it.parameterTypes.size == 1 && it.parameterTypes[0].name.contains("IBinder")
+        val builderClass = Class.forName("android.view.SurfaceControl\$DisplayCaptureArgs\$Builder")
+        val builder = run {
+            val byToken = builderClass.constructors.firstOrNull { c ->
+                c.parameterTypes.size == 1 && c.parameterTypes[0].isAssignableFrom(token.javaClass)
+            }
+            if (byToken != null) {
+                byToken.newInstance(token)
+            } else {
+                error("no display capture builder")
+            }
         }
-        val builder = builderCtor.newInstance(displayToken)
+
         call(builder, "setSourceCrop", Rect(0, 0, w, h))
         call(builder, "setSize", w, h)
-        try { call(builder, "setSecureLayersVisible", true) } catch (_: Throwable) {}
-        try { call(builder, "setCaptureSecureLayers", true) } catch (_: Throwable) {}
+        call(builder, "setPixelFormat", 1)
+        try { call(builder, "setSecureLayersAllowed", true) } catch (_: Throwable) {}
+        val args = call(builder, "build") ?: error("could not build the capture arguments")
 
-        val build = builderClass.methods.first { it.name == "build" && it.parameterTypes.isEmpty() }
-        val args = build.invoke(builder)
         val captureDisplay = methodFor(surfaceControl, "captureDisplay", arrayOf(args))
             ?: error("this build has no SurfaceControl.captureDisplay")
         val buffer = captureDisplay.invoke(null, args) ?: error("the system returned no frame")
@@ -182,7 +187,6 @@ object DisplayCapture {
     }
 
     private fun toBitmap(hardwareBufferish: Any): Bitmap {
-        // ScreenshotHardwareBuffer or HardwareBuffer path via reflection
         try {
             val asBitmap = hardwareBufferish.javaClass.methods.firstOrNull {
                 it.name == "asBitmap" && it.parameterTypes.isEmpty()
@@ -201,7 +205,6 @@ object DisplayCapture {
             }
         } catch (_: Throwable) {}
 
-        // ScreenshotHardwareBuffer.unwrap / Bitmap.wrapHardwareBuffer
         try {
             val hb = hardwareBufferish.javaClass.methods.firstOrNull {
                 it.name.contains("HardwareBuffer") && it.parameterTypes.isEmpty()
@@ -220,26 +223,6 @@ object DisplayCapture {
         error("could not convert capture buffer to Bitmap (" + hardwareBufferish.javaClass.name + ")")
     }
 
-    private fun displayToken(): Any {
-        val sc = Class.forName("android.view.SurfaceControl")
-        for (name in listOf("getInternalDisplayToken", "getPhysicalDisplayToken")) {
-            try {
-                val m = sc.getDeclaredMethod(name)
-                m.isAccessible = true
-                val t = m.invoke(null)
-                if (t != null) return t
-            } catch (_: Throwable) {}
-        }
-        // Android 14+: SurfaceControl.getPhysicalDisplayToken(long)
-        try {
-            val ids = sc.getDeclaredMethod("getPhysicalDisplayIds").invoke(null) as LongArray
-            val m = sc.getDeclaredMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType)
-            return m.invoke(null, ids[0])!!
-        } catch (t: Throwable) {
-            error("no display token: " + describe(t))
-        }
-    }
-
     private fun displaySize(): IntArray {
         return try {
             val dm = android.content.res.Resources.getSystem().displayMetrics
@@ -250,19 +233,14 @@ object DisplayCapture {
     }
 
     private fun call(target: Any, name: String, vararg args: Any?): Any? {
-        val types = args.map {
-            when (it) {
-                is Int -> Int::class.javaPrimitiveType
-                is Float -> Float::class.javaPrimitiveType
-                is Boolean -> Boolean::class.javaPrimitiveType
-                is Long -> Long::class.javaPrimitiveType
-                else -> it?.javaClass
-            }
-        }.toTypedArray()
         val m = target.javaClass.methods.firstOrNull {
-            it.name == name && it.parameterTypes.size == types.size
+            it.name == name && it.parameterTypes.size == args.size
         } ?: return null
-        return m.invoke(target, *args)
+        return try {
+            m.invoke(target, *args)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun methodFor(cls: Class<*>, name: String, args: Array<Any?>): Method? {
