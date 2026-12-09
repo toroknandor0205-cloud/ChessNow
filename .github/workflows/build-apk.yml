@@ -25,7 +25,7 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: true
 
-      - name: Port Vision + BoardFinder from Chess Reviewer
+      - name: Port Vision + BoardFinder + DisplayCapture from Chess Reviewer
         run: |
           set -e
           DIR=app/src/main/java/com/chessnow/app
@@ -34,111 +34,32 @@ jobs:
           BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/java/com/example/chessreviewer"
           AIDL_BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/aidl/com/example/chessreviewer"
 
-          # Vision + board finder always from upstream Reviewer
-          for f in Vision.kt BoardFinder.kt; do
+          for f in Vision.kt BoardFinder.kt DisplayCapture.kt; do
             curl -sL "$BASE/$f" \
               | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
               > "$DIR/$f"
             grep -q 'package com.chessnow.app' "$DIR/$f"
           done
 
-          # DisplayCapture from Reviewer + optional protected flag
-          curl -sL "$BASE/DisplayCapture.kt" \
-            | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
-            > "$DIR/DisplayCapture.kt"
-          python3 - <<'PY'
-from pathlib import Path
-p = Path("app/src/main/java/com/chessnow/app/DisplayCapture.kt")
-t = p.read_text()
-if "setAllowProtected" not in t:
-    t = t.replace(
-        'call(builder, "setCaptureSecureLayers", true)',
-        'call(builder, "setCaptureSecureLayers", true)\n        call(builder, "setAllowProtected", true)',
-    )
-if "all routes black" not in t:
-    t = t.replace(
-        'lastError = notes.joinToString("; ").take(220)',
-        'lastError = (notes + listOf("all routes black last=" + route.label)).joinToString("; ").take(220)',
-    )
-p.write_text(t)
-print("DisplayCapture lines", t.count(chr(10)))
-PY
+          # Optional protected-content flag on CaptureArgs builder
+          if ! grep -q setAllowProtected "$DIR/DisplayCapture.kt"; then
+            sed -i 's/setCaptureSecureLayers", true)/setCaptureSecureLayers", true)\n        call(builder, "setAllowProtected", true)/' \
+              "$DIR/DisplayCapture.kt" || true
+          fi
 
-          # AIDL if missing
           if [ ! -f "$AIDL/ISecureShot.aidl" ]; then
             curl -sL "$AIDL_BASE/ISecureShot.aidl" \
               | sed 's/package com.example.chessreviewer;/package com.chessnow.app;/' \
               > "$AIDL/ISecureShot.aidl"
           fi
 
-          # SecureShotService stays from repo (detailed black errors)
           test -f "$DIR/SecureShotService.kt"
           test -f "$DIR/ShizukuCapture.kt"
+          test -f "$DIR/OverlayService.kt"
           grep -q 'setCaptureSecureLayers' "$DIR/DisplayCapture.kt"
-          grep -q 'object ShizukuCapture' "$DIR/ShizukuCapture.kt"
+          grep -q 'ShizukuCapture.init' "$DIR/OverlayService.kt"
           wc -l "$DIR"/Vision.kt "$DIR"/BoardFinder.kt "$DIR"/DisplayCapture.kt \
-            "$DIR"/SecureShotService.kt "$DIR"/ShizukuCapture.kt
-
-      - name: Patch OverlayService capture path for rated games
-        run: |
-          python3 - <<'PY'
-from pathlib import Path
-p = Path("app/src/main/java/com/chessnow/app/OverlayService.kt")
-t = p.read_text()
-if "Never fall back to MediaProjection when Shizuku" not in t:
-    old = '''    private fun captureScreen(): Bitmap? {
-        if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try { ShizukuCapture.capture() } catch (e: Exception) {
-                e.printStackTrace(); null
-            }
-            if (viaShizuku != null) return viaShizuku
-        }
-
-        if (!captureReady || imageReader == null || mediaProjection == null) return null'''
-    new = '''    private fun captureScreen(): Bitmap? {
-        // Rated / FLAG_SECURE: only Shizuku secure path can see the board.
-        // Never fall back to MediaProjection when Shizuku is available — that path is always black.
-        if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try {
-                ShizukuCapture.capture()
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
-            }
-            if (viaShizuku != null && !isMostlyBlack(viaShizuku)) {
-                return viaShizuku
-            }
-            if (viaShizuku != null) {
-                try { viaShizuku.recycle() } catch (_: Exception) {}
-            }
-            return null
-        }
-
-        if (!captureReady || imageReader == null || mediaProjection == null) return null'''
-    if old in t:
-        t = t.replace(old, new)
-        print("captureScreen patched")
-    else:
-        print("captureScreen already patched or pattern mismatch")
-if "ShizukuCapture.init" not in t:
-    t = t.replace(
-        "super.onCreate()\n        windowManager",
-        "super.onCreate()\n        ShizukuCapture.init(this)\n        windowManager",
-        1,
-    )
-    print("init patched")
-# Better error strings
-t = t.replace(
-    '"Shizuku still black - restart Shizuku"',
-    'ShizukuCapture.lastError.ifBlank { "secure still black — restart Shizuku + Grant" }',
-)
-t = t.replace(
-    'if (ShizukuCapture.isAvailable()) "Shizuku still black"',
-    'if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { "secure still black" }',
-)
-p.write_text(t)
-print("OverlayService ready", len(t))
-PY
+            "$DIR"/SecureShotService.kt "$DIR"/ShizukuCapture.kt "$DIR"/OverlayService.kt
 
       - name: Embed Stockfish into jniLibs
         run: |
@@ -166,13 +87,21 @@ PY
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Report APK size
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+      - name: Verify APK
+        run: |
+          set -e
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          ls -lh "$APK"
+          # Must be a valid zip/apk
+          unzip -t "$APK" | tail -5
+          # Rename to a clear filename for the artifact
+          cp "$APK" app/build/outputs/apk/debug/ChessNow-debug.apk
+          ls -lh app/build/outputs/apk/debug/ChessNow-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ChessNow-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/ChessNow-debug.apk
           retention-days: 30
           if-no-files-found: error
