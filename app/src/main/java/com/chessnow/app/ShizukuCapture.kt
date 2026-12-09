@@ -12,11 +12,6 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * App-side of the Shizuku path: binds [SecureShotService] in a shell-uid process
- * and requests frames with setCaptureSecureLayers(true) so rated / FLAG_SECURE
- * boards are visible (plain screencap stays black).
- */
 object ShizukuCapture {
 
     private const val CHUNK_BYTES = 192 * 1024
@@ -89,17 +84,16 @@ object ShizukuCapture {
         else -> "Shizuku ready (secure capture)"
     }
 
-    /** Off the main thread. */
     fun capture(): Bitmap? {
         val c = ctx() ?: run {
             lastError = "no context"
             return null
         }
         val dm = c.resources.displayMetrics
-        return grab(dm.widthPixels, dm.heightPixels, 8_000L)
+        return grab(dm.widthPixels, dm.heightPixels, 10_000L)
     }
 
-    fun grab(width: Int, height: Int, timeoutMs: Long = 8_000L): Bitmap? {
+    fun grab(width: Int, height: Int, timeoutMs: Long = 10_000L): Bitmap? {
         val api = serviceOrBind(timeoutMs) ?: return null
         return try {
             val total = api.capture(width, height)
@@ -160,6 +154,11 @@ object ShizukuCapture {
         val latch = CountDownLatch(1)
         connectLatch = latch
         try {
+            try {
+                Shizuku.unbindUserService(userServiceArgs(c), connection, true)
+            } catch (_: Throwable) {}
+            service = null
+            Thread.sleep(200)
             Shizuku.bindUserService(userServiceArgs(c), connection)
         } catch (t: Throwable) {
             connectLatch = null
@@ -175,7 +174,7 @@ object ShizukuCapture {
         }
         val api = service
         if (api == null && lastError.isBlank()) {
-            lastError = "Shizuku did not connect in ${timeoutMs}ms"
+            lastError = "Shizuku did not connect in ${timeoutMs}ms — restart Shizuku app"
         }
         return api
     }
@@ -187,7 +186,7 @@ object ShizukuCapture {
             .daemon(true)
             .processNameSuffix("shot")
             .debuggable(false)
-            .version(2)
+            .version(4)
 
     private fun describe(t: Throwable): String {
         var e: Throwable? = t
