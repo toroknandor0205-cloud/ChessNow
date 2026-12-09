@@ -25,46 +25,31 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: true
 
-      - name: Port Vision + BoardFinder + DisplayCapture from Chess Reviewer
+      - name: Sanity-check sources
         run: |
           set -e
           DIR=app/src/main/java/com/chessnow/app
-          AIDL=app/src/main/aidl/com/chessnow/app
-          mkdir -p "$DIR" "$AIDL"
-          BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/java/com/example/chessreviewer"
-          AIDL_BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/aidl/com/example/chessreviewer"
-
-          for f in Vision.kt BoardFinder.kt DisplayCapture.kt; do
-            curl -sL "$BASE/$f" \
-              | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
-              > "$DIR/$f"
-            grep -q 'package com.chessnow.app' "$DIR/$f"
+          for f in Vision.kt BoardFinder.kt DisplayCapture.kt SecureShotService.kt ShizukuCapture.kt OverlayService.kt; do
+            test -f "$DIR/$f"
+            ! grep -q PLACEHOLDER "$DIR/$f"
+            grep -q "package com.chessnow.app" "$DIR/$f"
+            echo "OK $f ($(wc -l < "$DIR/$f") lines)"
           done
+          test -f app/src/main/aidl/com/chessnow/app/ISecureShot.aidl
+          grep -q setCaptureSecureLayers "$DIR/DisplayCapture.kt"
 
-          if [ ! -f "$AIDL/ISecureShot.aidl" ]; then
-            curl -sL "$AIDL_BASE/ISecureShot.aidl" \
-              | sed 's/package com.example.chessreviewer;/package com.chessnow.app;/' \
-              > "$AIDL/ISecureShot.aidl"
-          fi
-
-          test -f "$DIR/SecureShotService.kt"
-          test -f "$DIR/ShizukuCapture.kt"
-          test -f "$DIR/OverlayService.kt"
-          grep -q 'setCaptureSecureLayers' "$DIR/DisplayCapture.kt"
-          wc -l "$DIR"/Vision.kt "$DIR"/BoardFinder.kt "$DIR"/DisplayCapture.kt
-
-      - name: Patch OverlayService for Shizuku secure path
-        run: python3 scripts/patch_overlay.py
-
-      - name: Embed Stockfish (arm64 only)
+      - name: Embed Stockfish (arm64)
         run: |
           set -e
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -sL -o /tmp/sf64.tar.gz \
+          curl -fsSL -o /tmp/sf64.tar.gz \
             "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz"
           tar -xzf /tmp/sf64.tar.gz -C /tmp
-          cp /tmp/stockfish/stockfish-android-arm64-universal app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          BIN=$(find /tmp -type f -name 'stockfish-android-arm64*' | head -1)
+          test -n "$BIN"
+          cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
           ls -lh app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          file app/src/main/jniLibs/arm64-v8a/libstockfish.so
 
       - name: Generate Gradle Wrapper
         run: |
@@ -74,20 +59,19 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Verify and name APK
+      - name: Verify APK is a valid zip
         run: |
           set -e
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           ls -lh "$APK"
-          unzip -t "$APK" >/tmp/apk_test.txt
-          tail -3 /tmp/apk_test.txt
-          cp "$APK" /tmp/ChessNow-debug.apk
-          ls -lh /tmp/ChessNow-debug.apk
+          unzip -t "$APK"
+          cp "$APK" ChessNow.apk
+          ls -lh ChessNow.apk
 
-      - name: Upload APK
+      - name: Upload ChessNow.apk
         uses: actions/upload-artifact@v4
         with:
           name: ChessNow-debug
-          path: /tmp/ChessNow-debug.apk
+          path: ChessNow.apk
           retention-days: 30
           if-no-files-found: error
