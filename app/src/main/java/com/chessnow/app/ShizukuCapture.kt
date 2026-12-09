@@ -12,6 +12,10 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/**
+ * Binds [SecureShotService] in Shizuku's shell process and asks for frames with
+ * setCaptureSecureLayers(true). Plain screencap / MediaProjection stay black on rated.
+ */
 object ShizukuCapture {
 
     private const val CHUNK_BYTES = 192 * 1024
@@ -74,26 +78,27 @@ object ShizukuCapture {
 
     fun isAvailable(): Boolean = isRunning() && hasPermission()
 
-    fun ready(): Boolean = isAvailable()
-
     fun report(): String = when {
         ctx() == null -> "Shizuku not initialized"
         !isInstalled() -> "Shizuku is not installed"
-        !isRunning() -> "Shizuku is installed but not running — start it"
-        !hasPermission() -> "Grant Shizuku access in the app"
+        !isRunning() -> "Shizuku installed but not running — start it"
+        !hasPermission() -> "Grant Shizuku access in ChessNow"
         else -> "Shizuku ready (secure capture)"
     }
 
+    /**
+ * Off the main thread.
+ * Uses display size from the shell process (wm size) by passing 0,0.
+ * On failure, drops the binder and retries once so a stale user-service is replaced.
+ */
     fun capture(): Bitmap? {
-        val c = ctx() ?: run {
-            lastError = "no context"
-            return null
-        }
-        val dm = c.resources.displayMetrics
-        return grab(dm.widthPixels, dm.heightPixels, 10_000L)
+        val first = grab(0, 0, 10_000L)
+        if (first != null) return first
+        dropService()
+        return grab(0, 0, 12_000L)
     }
 
-    fun grab(width: Int, height: Int, timeoutMs: Long = 10_000L): Bitmap? {
+    fun grab(width: Int, height: Int, timeoutMs: Long = 8_000L): Bitmap? {
         val api = serviceOrBind(timeoutMs) ?: return null
         return try {
             val total = api.capture(width, height)
@@ -121,6 +126,17 @@ object ShizukuCapture {
         }
     }
 
+    private fun dropService() {
+        val c = ctx()
+        try {
+            if (c != null) {
+                Shizuku.unbindUserService(userServiceArgs(c), connection, true)
+            }
+        } catch (_: Throwable) {
+        }
+        service = null
+    }
+
     private fun readAll(api: ISecureShot, total: Int): ByteArray? {
         val out = ByteArrayOutputStream(total)
         var offset = 0
@@ -144,7 +160,7 @@ object ShizukuCapture {
             return null
         }
         if (!hasPermission()) {
-            lastError = "Shizuku access is not granted"
+            lastError = "Shizuku access is not granted — open ChessNow and Grant"
             return null
         }
         val c = ctx() ?: run {
@@ -154,11 +170,6 @@ object ShizukuCapture {
         val latch = CountDownLatch(1)
         connectLatch = latch
         try {
-            try {
-                Shizuku.unbindUserService(userServiceArgs(c), connection, true)
-            } catch (_: Throwable) {}
-            service = null
-            Thread.sleep(200)
             Shizuku.bindUserService(userServiceArgs(c), connection)
         } catch (t: Throwable) {
             connectLatch = null
@@ -174,7 +185,7 @@ object ShizukuCapture {
         }
         val api = service
         if (api == null && lastError.isBlank()) {
-            lastError = "Shizuku did not connect in ${timeoutMs}ms — restart Shizuku app"
+            lastError = "Shizuku did not connect in ${timeoutMs}ms — restart Shizuku, Grant again"
         }
         return api
     }

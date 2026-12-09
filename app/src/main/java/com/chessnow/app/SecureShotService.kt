@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 
 /**
- * Runs inside Shizuku's process (shell uid) and captures FLAG_SECURE screens
- * via DisplayCapture.setCaptureSecureLayers(true).
+ * Runs in Shizuku's process (shell uid 2000). Captures FLAG_SECURE via
+ * DisplayCapture (setCaptureSecureLayers / setSecureLayersAllowed).
  */
 class SecureShotService : ISecureShot.Stub() {
 
@@ -32,15 +32,21 @@ class SecureShotService : ISecureShot.Stub() {
             return -1
         }
         if (isBlack(bitmap)) {
-            error = DisplayCapture.lastError.ifBlank {
-                "secure layers still black (route=" + DisplayCapture.route.label + ")"
-            }
+            val notes = DisplayCapture.lastError
+            error = buildString {
+                append("secure still black via ")
+                append(DisplayCapture.route.label)
+                if (notes.isNotBlank()) {
+                    append(" | ")
+                    append(notes)
+                }
+            }.take(220)
             try { bitmap.recycle() } catch (_: Throwable) {}
             return -3
         }
         val bytes: ByteArray? = try {
             val out = ByteArrayOutputStream()
-            if (bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) out.toByteArray() else null
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
         } catch (t: Throwable) {
             error = "could not encode the frame: " + describe(t)
             null
