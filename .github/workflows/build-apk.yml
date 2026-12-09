@@ -25,22 +25,63 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: true
 
-      - name: Sanity-check sources
+      - name: Fetch Vision + DisplayCapture from Chess Reviewer
         run: |
-          set -e
+          set -euo pipefail
           DIR=app/src/main/java/com/chessnow/app
-          for f in Vision.kt BoardFinder.kt DisplayCapture.kt SecureShotService.kt ShizukuCapture.kt OverlayService.kt; do
-            test -f "$DIR/$f"
+          AIDL=app/src/main/aidl/com/chessnow/app
+          mkdir -p "$DIR" "$AIDL"
+          BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/java/com/example/chessreviewer"
+          AIDL_BASE="https://raw.githubusercontent.com/Jaydemodz/Chess-Reviewer-/main/app/src/main/aidl/com/example/chessreviewer"
+
+          for f in Vision.kt DisplayCapture.kt; do
+            echo "Downloading $f ..."
+            curl -fsSL "$BASE/$f" \
+              | sed 's/package com.example.chessreviewer/package com.chessnow.app/' \
+              > "$DIR/$f"
+            test -s "$DIR/$f"
+            grep -q 'package com.chessnow.app' "$DIR/$f"
             ! grep -q PLACEHOLDER "$DIR/$f"
-            grep -q "package com.chessnow.app" "$DIR/$f"
-            echo "OK $f ($(wc -l < "$DIR/$f") lines)"
+            wc -l "$DIR/$f"
           done
-          test -f app/src/main/aidl/com/chessnow/app/ISecureShot.aidl
+
+          # Optional protected-content flag (ignored if missing on device)
+          if ! grep -q setAllowProtected "$DIR/DisplayCapture.kt"; then
+            python3 -c "
+from pathlib import Path
+p=Path('$DIR/DisplayCapture.kt')
+t=p.read_text()
+t=t.replace(
+  'call(builder, \"setCaptureSecureLayers\", true)',
+  'call(builder, \"setCaptureSecureLayers\", true)\\n        call(builder, \"setAllowProtected\", true)',
+  1)
+p.write_text(t)
+print('patched setAllowProtected')
+"
+          fi
+
+          # BoardFinder must already be in repo (not placeholder)
+          test -f "$DIR/BoardFinder.kt"
+          ! grep -q PLACEHOLDER "$DIR/BoardFinder.kt"
+          grep -q 'object BoardFinder' "$DIR/BoardFinder.kt"
+
+          test -f "$DIR/SecureShotService.kt"
+          test -f "$DIR/ShizukuCapture.kt"
+          test -f "$DIR/OverlayService.kt"
           grep -q setCaptureSecureLayers "$DIR/DisplayCapture.kt"
+          grep -q 'object Vision' "$DIR/Vision.kt"
+
+          if [ ! -s "$AIDL/ISecureShot.aidl" ]; then
+            curl -fsSL "$AIDL_BASE/ISecureShot.aidl" \
+              | sed 's/package com.example.chessreviewer;/package com.chessnow.app;/' \
+              > "$AIDL/ISecureShot.aidl"
+          fi
+          grep -q 'interface ISecureShot' "$AIDL/ISecureShot.aidl"
+          echo "Sources OK"
 
       - name: Embed Stockfish (arm64)
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p app/src/main/jniLibs/arm64-v8a
           curl -fsSL -o /tmp/sf64.tar.gz \
             "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz"
@@ -49,7 +90,7 @@ jobs:
           test -n "$BIN"
           cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
           ls -lh app/src/main/jniLibs/arm64-v8a/libstockfish.so
-          file app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          file app/src/main/jniLibs/arm64-v8a/libstockfish.so | grep -qi elf
 
       - name: Generate Gradle Wrapper
         run: |
@@ -61,12 +102,13 @@ jobs:
 
       - name: Verify APK is a valid zip
         run: |
-          set -e
+          set -euo pipefail
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           ls -lh "$APK"
           unzip -t "$APK"
-          cp "$APK" ChessNow.apk
-          ls -lh ChessNow.apk
+          # Artifact is the APK itself (not a nested path)
+          cp "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
+          ls -lh "$GITHUB_WORKSPACE/ChessNow.apk"
 
       - name: Upload ChessNow.apk
         uses: actions/upload-artifact@v4
