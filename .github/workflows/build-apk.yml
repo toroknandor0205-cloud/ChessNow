@@ -54,54 +54,7 @@ jobs:
           wc -l "$DIR"/Vision.kt "$DIR"/BoardFinder.kt "$DIR"/DisplayCapture.kt
 
       - name: Patch OverlayService for Shizuku secure path
-        run: |
-          python3 -c '
-from pathlib import Path
-p = Path("app/src/main/java/com/chessnow/app/OverlayService.kt")
-t = p.read_text()
-if "ShizukuCapture.init" not in t:
-    t = t.replace(
-        "super.onCreate()\n        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager",
-        "super.onCreate()\n        ShizukuCapture.init(this)\n        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager",
-        1,
-    )
-    print("added ShizukuCapture.init")
-needle = """        if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try { ShizukuCapture.capture() } catch (e: Exception) {
-                e.printStackTrace(); null
-            }
-            if (viaShizuku != null) return viaShizuku
-        }"""
-repl = """        if (ShizukuCapture.isAvailable()) {
-            val viaShizuku = try {
-                ShizukuCapture.capture()
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
-            }
-            if (viaShizuku != null && !isMostlyBlack(viaShizuku)) {
-                return viaShizuku
-            }
-            if (viaShizuku != null) {
-                try { viaShizuku.recycle() } catch (_: Exception) {}
-            }
-            return null
-        }"""
-if needle in t:
-    t = t.replace(needle, repl)
-    print("patched captureScreen")
-t = t.replace(
-    "if (ShizukuCapture.isAvailable()) \\"Shizuku still black - restart Shizuku\\"",
-    "if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { \\"secure still black\\" }",
-)
-t = t.replace(
-    "if (ShizukuCapture.isAvailable()) \\"Shizuku still black\\"",
-    "if (ShizukuCapture.isAvailable()) ShizukuCapture.lastError.ifBlank { \\"secure still black\\" }",
-)
-p.write_text(t)
-assert "ShizukuCapture.init" in t
-print("OverlayService OK", len(t))
-'
+        run: python3 scripts/patch_overlay.py
 
       - name: Embed Stockfish (arm64 only)
         run: |
