@@ -3,42 +3,22 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
+    android:fitsSystemWindows="true"
     android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="@dimen/header_h"
         android:gravity="center_vertical"
-        android:paddingHorizontal="8dp"
-        android:orientation="horizontal">
-        <ImageButton
-            android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Back"
-            android:src="@android:drawable/ic_menu_revert"
-            android:tint="@color/text_primary" />
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Game Review"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/tvOpening"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
-            android:text="—"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+        <ImageButton android:id="@+id/btnBack" android:layout_width="44dp" android:layout_height="44dp" android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="Back" android:src="@android:drawable/ic_menu_revert" android:tint="@color/text_primary" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/geist" android:maxLines="1" android:text="Game Review" android:textColor="@color/text_primary" android:textSize="@dimen/text_title" android:textStyle="bold" />
+        <TextView android:id="@+id/tvOpening" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="12dp" android:ellipsize="end" android:fontFamily="@font/geist" android:maxWidth="140dp" android:maxLines="1" android:text="—" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
     </LinearLayout>
     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/border" />
 
-    <ScrollView
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -48,135 +28,32 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="@dimen/page_pad_h">
 
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/card_border"
-                android:padding="2dp">
-                <com.chessnow.app.ChessBoardView
-                    android:id="@+id/boardView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
+            <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center_horizontal" android:maxWidth="@dimen/board_max">
+                <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/card_border" android:padding="2dp">
+                    <com.chessnow.app.ChessBoardView android:id="@+id/boardView" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                </FrameLayout>
             </FrameLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center"
-                android:orientation="horizontal">
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnStart"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:text="⏮" />
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPrev"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="4dp"
-                    android:layout_weight="1"
-                    android:text="◀" />
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnNext"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="4dp"
-                    android:layout_weight="1"
-                    android:text="▶" />
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnd"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:text="⏭" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:gravity="center" android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnStart" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="4dp" android:layout_weight="1" android:text="⏮" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnPrev" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="4dp" android:layout_weight="1" android:text="◀" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnNext" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="4dp" android:layout_weight="1" android:text="▶" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnEnd" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_weight="1" android:text="⏭" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/tvPly"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:text="0 / 0"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+            <TextView android:id="@+id/tvPly" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:fontFamily="@font/geist" android:gravity="center" android:text="0 / 0" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
+            <TextView android:id="@+id/tvMoves" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="@drawable/card_border" android:fontFamily="@font/geist" android:padding="12dp" android:text="Moves" android:textColor="@color/text_secondary" android:textSize="@dimen/text_body" />
+            <TextView android:id="@+id/tvEval" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="@drawable/card_border" android:fontFamily="@font/geist" android:padding="12dp" android:text="" android:textColor="@color/accent" android:textSize="@dimen/text_body" />
 
-            <TextView
-                android:id="@+id/tvMoves"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/card_border"
-                android:padding="12dp"
-                android:text="Moves"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+            <EditText android:id="@+id/etPgn" android:layout_width="match_parent" android:layout_height="100dp" android:layout_marginTop="10dp" android:background="@drawable/input_border" android:fontFamily="@font/geist" android:gravity="top|start" android:hint="Paste PGN here" android:inputType="textMultiLine" android:padding="12dp" android:textColor="@color/text_primary" android:textColorHint="@color/text_muted" android:textSize="@dimen/text_caption" />
 
-            <TextView
-                android:id="@+id/tvEval"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/card_border"
-                android:padding="12dp"
-                android:text=""
-                android:textColor="@color/accent"
-                android:textSize="13sp" />
-
-            <EditText
-                android:id="@+id/etPgn"
-                android:layout_width="match_parent"
-                android:layout_height="100dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/input_border"
-                android:gravity="top|start"
-                android:hint="Paste PGN here"
-                android:inputType="textMultiLine"
-                android:padding="12dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
-                android:textSize="12sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnLoad"
-                    style="@style/Widget.ChessNow.Button"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:text="Load" />
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPaste"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="4dp"
-                    android:layout_weight="1"
-                    android:text="Paste" />
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAnalyzePos"
-                    style="@style/Widget.ChessNow.Button.Tonal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:text="Analyze" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnLoad" style="@style/Widget.ChessNow.Button" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="4dp" android:layout_weight="1" android:text="Load" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnPaste" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="4dp" android:layout_weight="1" android:text="Paste" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnAnalyzePos" style="@style/Widget.ChessNow.Button.Tonal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_weight="1" android:text="Analyze" />
             </LinearLayout>
         </LinearLayout>
-    </ScrollView>
+    </androidx.core.widget.NestedScrollView>
 </LinearLayout>
