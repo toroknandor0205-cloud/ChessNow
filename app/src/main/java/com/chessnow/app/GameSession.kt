@@ -1,9 +1,17 @@
 package com.chessnow.app
 
-/** Move history with undo/redo and simple PGN support. */
+/** Move history with undo/redo, grades and annotated PGN. */
 class GameSession(startFen: String = ChessBoardView.START_FEN) {
 
-    data class Ply(val fenBefore: String, val fenAfter: String, val san: String, val uci: String)
+    data class Ply(
+        val fenBefore: String,
+        val fenAfter: String,
+        val san: String,
+        val uci: String,
+        var grade: MoveGrade? = null,
+        var bestSan: String? = null,
+        var lossCp: Int? = null
+    )
 
     private var startField: String = ChessBoardView.normalizeFen(startFen)
     private val plies = mutableListOf<Ply>()
@@ -14,6 +22,7 @@ class GameSession(startFen: String = ChessBoardView.START_FEN) {
     fun canUndo(): Boolean = cursor > 0
     fun canRedo(): Boolean = cursor < plies.size
     fun moveList(): List<Ply> = plies.take(cursor)
+    fun allPlies(): List<Ply> = plies.toList()
     fun cursor(): Int = cursor
     fun size(): Int = plies.size
 
@@ -31,84 +40,117 @@ class GameSession(startFen: String = ChessBoardView.START_FEN) {
     }
 
     fun applyMove(fenBefore: String, fenAfter: String, san: String, uci: String) {
-        while (plies.size > cursor) plies.removeAt(plies.lastIndex)
+        if (cursor < plies.size) {
+            plies.subList(cursor, plies.size).clear()
+        }
         plies.add(Ply(fenBefore, fenAfter, san, uci))
         cursor = plies.size
     }
 
     fun undo(): String? {
-        if (!canUndo()) return null
+        if (cursor <= 0) return null
         cursor--
         return currentFen()
     }
 
     fun redo(): String? {
-        if (!canRedo()) return null
+        if (cursor >= plies.size) return null
         cursor++
         return currentFen()
     }
 
-    fun goToPly(index: Int): String {
-        cursor = index.coerceIn(0, plies.size)
-        return currentFen()
+    fun setGradeAt(index: Int, grade: MoveGrade, bestSan: String?, lossCp: Int?) {
+        if (index in plies.indices) {
+            plies[index].grade = grade
+            plies[index].bestSan = bestSan
+            plies[index].lossCp = lossCp
+        }
     }
 
-    fun toPgn(white: String = "White", black: String = "Black"): String {
-        val sb = StringBuilder()
-        sb.appendLine("[Event \"ChessNow\"]")
-        sb.appendLine("[White \"$white\"]")
-        sb.appendLine("[Black \"$black\"]")
-        sb.appendLine("[Result \"*\"]")
-        if (startField != ChessBoardView.START_FEN) {
-            sb.appendLine("[FEN \"$startField\"]")
-            sb.appendLine("[SetUp \"1\"]")
-        }
-        sb.appendLine()
-        val applied = plies.take(cursor)
-        val startWhite = startField.split(" ").getOrNull(1) != "b"
-        var n = 1
-        var whiteToMove = startWhite
-        for (p in applied) {
-            if (whiteToMove) {
-                sb.append("$n. ${p.san} ")
-                whiteToMove = false
-            } else {
-                sb.append("${p.san} ")
-                whiteToMove = true
-                n++
+    fun accuracyPercent(): Int? {
+        val graded = plies.mapNotNull { it.grade }.filter { it != MoveGrade.BOOK && it != MoveGrade.FORCED }
+        if (graded.isEmpty()) return null
+        val score = graded.sumOf {
+            when (it) {
+                MoveGrade.BEST -> 100
+                MoveGrade.EXCELLENT -> 90
+                MoveGrade.GOOD -> 75
+                MoveGrade.INACCURACY -> 40
+                MoveGrade.MISTAKE -> 15
+                MoveGrade.BLUNDER -> 0
+                else -> 50
             }
         }
-        sb.append("*")
-        return sb.toString()
+        return score / graded.size
+    }
+
+    fun toPgn(): String {
+        val sb = StringBuilder()
+        sb.append("[Event \"ChessNow\"]\n[Site \"?\"]\n[Result \"*\"]\n\n")
+        moveList().forEachIndexed { i, ply ->
+            if (i % 2 == 0) sb.append("${i / 2 + 1}. ")
+            sb.append(ply.san)
+            ply.grade?.let { g ->
+                if (g.short.isNotEmpty()) sb.append(g.short)
+            }
+            sb.append(' ')
+        }
+        sb.append('*')
+        return sb.toString().trim()
+    }
+
+    fun toAnnotatedPgn(): String {
+        val sb = StringBuilder()
+        sb.append("[Event \"ChessNow Analysis\"]\n")
+        sb.append("[Site \"ChessNow\"]\n")
+        sb.append("[Result \"*\"]\n")
+        accuracyPercent()?.let { sb.append("[Accuracy \"$it\"]\n") }
+        sb.append('\n')
+        moveList().forEachIndexed { i, ply ->
+            if (i % 2 == 0) sb.append("${i / 2 + 1}. ")
+            sb.append(ply.san)
+            ply.grade?.let { g ->
+                if (g.short.isNotEmpty()) sb.append(g.short)
+                sb.append(" {${g.label}")
+                ply.lossCp?.let { sb.append(" loss ${it}cp") }
+                ply.bestSan?.let { if (it != ply.san) sb.append("; best $it") }
+                sb.append('}')
+            }
+            sb.append(' ')
+        }
+        sb.append('*')
+        return sb.toString().trim()
     }
 
     companion object {
-        fun parsePgn(pgn: String): Pair<String, List<Ply>> {
-            val text = pgn.replace("\r", "")
-            val fenMatch = Regex("""\[FEN\s+\"([^\"]+)\"]""").find(text)
-            val fen = fenMatch?.groupValues?.get(1) ?: ChessBoardView.START_FEN
-            var body = text.replace(Regex("""\{[^}]*}"""), " ")
-            body = body.replace(Regex("""\([^)]*\)"""), " ")
-            body = body.replace(Regex("""\[[^\]]*\]"""), " ")
-            body = body.replace(Regex("""\d+\.\.\."""), " ")
-            body = body.replace(Regex("""\d+\."""), " ")
-            body = body.replace(Regex("""1-0|0-1|1/2-1/2|\*"""), " ")
-            val tokens = body.split(Regex("\\s+")).filter { it.isNotBlank() }
-            val board = ChessEngine.Board.fromFen(ChessBoardView.normalizeFen(fen))
-            val out = mutableListOf<Ply>()
-            for (tok in tokens) {
-                val san = tok.replace(Regex("[+#]"), "")
-                val legal = board.generateLegalMoves()
-                val move = legal.find {
-                    it.toSanApprox(board).replace(Regex("[+#]"), "") == san
-                } ?: legal.find { it.toUci() == tok.lowercase() } ?: continue
-                val before = board.toFen()
-                val approx = move.toSanApprox(board)
-                val uci = move.toUci()
-                board.makeMove(move)
-                out.add(Ply(before, board.toFen(), approx, uci))
+        fun parsePgn(pgn: String): Pair<String, List<Ply>>? {
+            return try {
+                val cleaned = pgn.replace(Regex("\\{[^}]*\\}"), " ")
+                    .replace(Regex("\\([^)]*\\)"), " ")
+                    .lines()
+                    .filter { !it.trimStart().startsWith("[") }
+                    .joinToString(" ")
+                val tokens = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() && it != "*" && !it.endsWith(".") }
+                var board = ChessEngine.Board.fromFen(ChessBoardView.START_FEN)
+                val start = board.toFen()
+                val out = mutableListOf<Ply>()
+                for (tok in tokens) {
+                    val san = tok.replace(Regex("[!?+#]+$"), "")
+                    val moves = board.generateLegalMoves()
+                    val match = moves.find { m ->
+                        val s = m.toSanApprox(board)
+                        s == san || s.replace("x", "") == san.replace("x", "")
+                    } ?: moves.find { it.toUci().startsWith(san.take(4).lowercase()) }
+                    if (match == null) continue
+                    val before = board.toFen()
+                    val sanOut = match.toSanApprox(board)
+                    board.makeMove(match)
+                    out.add(Ply(before, board.toFen(), sanOut, match.toUci()))
+                }
+                start to out
+            } catch (_: Exception) {
+                null
             }
-            return fen to out
         }
     }
 }
