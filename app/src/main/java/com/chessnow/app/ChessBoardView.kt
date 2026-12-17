@@ -4,21 +4,22 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.Path
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
-/**
- * Interactive chess board: tap a piece, tap a destination.
- * Mirrors Chessigma-style play-through analysis.
- */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
+
+    data class Arrow(val from: Int, val to: Int, val rank: Int)
 
     interface Listener {
         fun onPositionChanged(fen: String, lastSan: String?)
@@ -33,32 +34,61 @@ class ChessBoardView @JvmOverloads constructor(
     private var lastFrom: Int? = null
     private var lastTo: Int? = null
     private var flipped = false
+    private var arrows: List<Arrow> = emptyList()
 
     private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8EDD5") }
     private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#769656") }
     private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F6F669") }
     private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CDD26A") }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#444444")
-        style = Paint.Style.FILL
-        alpha = 90
+        color = Color.parseColor("#1B1B1B"); style = Paint.Style.FILL; alpha = 100
     }
     private val captureRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#222222")
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        alpha = 140
+        color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; strokeWidth = 5f; alpha = 160
     }
     private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        isFakeBoldText = true
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
     }
+    private val pieceOutline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        style = Paint.Style.STROKE
+        color = Color.parseColor("#111111")
+    }
+
+    private val arrowStroke = arrayOf(
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#22C55E"); style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND; alpha = 210
+        },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#3B82F6"); style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND; alpha = 190
+        },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F59E0B"); style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND; alpha = 170
+        }
+    )
+    private val arrowFill = arrayOf(
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22C55E"); alpha = 210 },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6"); alpha = 190 },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B"); alpha = 170 }
+    )
 
     fun getFen(): String = board.toFen()
     fun isFlipped(): Boolean = flipped
-    fun getBoard(): ChessEngine.Board = board
+
+    fun setEngineArrows(moves: List<Arrow>) {
+        arrows = moves.take(3)
+        invalidate()
+    }
+
+    fun clearArrows() {
+        arrows = emptyList()
+        invalidate()
+    }
 
     fun setFen(fen: String) {
         try {
@@ -67,15 +97,14 @@ class ChessBoardView @JvmOverloads constructor(
             legalTargets = emptySet()
             lastFrom = null
             lastTo = null
+            arrows = emptyList()
             invalidate()
             listener?.onPositionChanged(board.toFen(), null)
         } catch (_: Exception) {
         }
     }
 
-    fun resetStart() {
-        setFen(START_FEN)
-    }
+    fun resetStart() = setFen(START_FEN)
 
     fun flipBoard() {
         flipped = !flipped
@@ -86,6 +115,7 @@ class ChessBoardView @JvmOverloads constructor(
         board.whiteToMove = !board.whiteToMove
         selected = null
         legalTargets = emptySet()
+        arrows = emptyList()
         invalidate()
         listener?.onPositionChanged(board.toFen(), null)
     }
@@ -105,51 +135,101 @@ class ChessBoardView @JvmOverloads constructor(
         super.onDraw(canvas)
         val size = min(width, height).toFloat()
         val sq = size / 8f
-        piecePaint.textSize = sq * 0.72f
+        piecePaint.textSize = sq * 0.78f
+        pieceOutline.textSize = sq * 0.78f
+        pieceOutline.strokeWidth = sq * 0.04f
 
         for (rank in 0..7) {
             for (file in 0..7) {
-                val displayRank = if (flipped) rank else 7 - rank
-                val displayFile = if (flipped) 7 - file else file
-                val sqIndex = displayFile + displayRank * 8
-
+                val dRank = if (flipped) rank else 7 - rank
+                val dFile = if (flipped) 7 - file else file
+                val idx = dFile + dRank * 8
                 val left = file * sq
                 val top = rank * sq
-                val rect = RectF(left, top, left + sq, top + sq)
-
                 val isLight = (file + rank) % 2 == 0
                 val paint = when {
-                    selected == sqIndex -> selectPaint
-                    lastFrom == sqIndex || lastTo == sqIndex -> lastPaint
+                    selected == idx -> selectPaint
+                    lastFrom == idx || lastTo == idx -> lastPaint
                     isLight -> lightPaint
                     else -> darkPaint
                 }
-                canvas.drawRect(rect, paint)
+                canvas.drawRect(left, top, left + sq, top + sq, paint)
 
-                if (sqIndex in legalTargets) {
-                    val piece = board.pieceAt(sqIndex)
-                    if (piece == null) {
-                        canvas.drawCircle(left + sq / 2, top + sq / 2, sq * 0.15f, targetPaint)
+                if (idx in legalTargets) {
+                    if (board.pieceAt(idx) == null) {
+                        canvas.drawCircle(left + sq / 2, top + sq / 2, sq * 0.14f, targetPaint)
                     } else {
+                        captureRing.strokeWidth = sq * 0.06f
                         canvas.drawCircle(left + sq / 2, top + sq / 2, sq * 0.42f, captureRing)
                     }
                 }
+            }
+        }
 
-                val piece = board.pieceAt(sqIndex)
-                if (piece != null) {
-                    val glyph = glyph(piece)
-                    val y = top + sq / 2f - (piecePaint.descent() + piecePaint.ascent()) / 2f
-                    piecePaint.color = if (piece.isUpperCase()) Color.WHITE else Color.BLACK
-                    if (piece.isUpperCase()) {
-                        piecePaint.setShadowLayer(2f, 1f, 1f, Color.DKGRAY)
-                    } else {
-                        piecePaint.clearShadowLayer()
-                    }
-                    canvas.drawText(glyph, left + sq / 2f, y, piecePaint)
-                    piecePaint.clearShadowLayer()
+        for (rank in 0..7) {
+            for (file in 0..7) {
+                val dRank = if (flipped) rank else 7 - rank
+                val dFile = if (flipped) 7 - file else file
+                val idx = dFile + dRank * 8
+                val piece = board.pieceAt(idx) ?: continue
+                val left = file * sq
+                val top = rank * sq
+                val glyph = glyph(piece)
+                val cx = left + sq / 2f
+                val cy = top + sq / 2f - (piecePaint.descent() + piecePaint.ascent()) / 2f
+                if (piece.isUpperCase()) {
+                    piecePaint.color = Color.parseColor("#FAFAFA")
+                    canvas.drawText(glyph, cx, cy, pieceOutline)
+                    canvas.drawText(glyph, cx, cy, piecePaint)
+                } else {
+                    piecePaint.color = Color.parseColor("#1A1A1A")
+                    canvas.drawText(glyph, cx, cy, piecePaint)
                 }
             }
         }
+
+        arrows.forEachIndexed { i, a ->
+            drawArrow(canvas, a.from, a.to, sq, i.coerceAtMost(2))
+        }
+    }
+
+    private fun squareCenter(sqIndex: Int, sq: Float): Pair<Float, Float> {
+        val file = sqIndex % 8
+        val rank = sqIndex / 8
+        val f = if (flipped) 7 - file else file
+        val r = if (flipped) rank else 7 - rank
+        return (f + 0.5f) * sq to (r + 0.5f) * sq
+    }
+
+    private fun drawArrow(canvas: Canvas, from: Int, to: Int, sq: Float, rank: Int) {
+        val (x1, y1) = squareCenter(from, sq)
+        val (x2, y2) = squareCenter(to, sq)
+        val stroke = arrowStroke[rank]
+        val fill = arrowFill[rank]
+        stroke.strokeWidth = sq * (0.18f - rank * 0.03f)
+
+        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+        val sx = x1 + cos(angle).toFloat() * sq * 0.18f
+        val sy = y1 + sin(angle).toFloat() * sq * 0.18f
+        val ex = x2 - cos(angle).toFloat() * sq * 0.22f
+        val ey = y2 - sin(angle).toFloat() * sq * 0.22f
+        canvas.drawLine(sx, sy, ex, ey, stroke)
+
+        val head = sq * 0.30f
+        val path = Path()
+        val tipX = x2 - cos(angle).toFloat() * sq * 0.08f
+        val tipY = y2 - sin(angle).toFloat() * sq * 0.08f
+        path.moveTo(tipX, tipY)
+        path.lineTo(
+            (ex - head * cos(angle - 0.55)).toFloat(),
+            (ey - head * sin(angle - 0.55)).toFloat()
+        )
+        path.lineTo(
+            (ex - head * cos(angle + 0.55)).toFloat(),
+            (ey - head * sin(angle + 0.55)).toFloat()
+        )
+        path.close()
+        canvas.drawPath(path, fill)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -158,10 +238,9 @@ class ChessBoardView @JvmOverloads constructor(
         val sq = size / 8f
         val file = (event.x / sq).toInt().coerceIn(0, 7)
         val rank = (event.y / sq).toInt().coerceIn(0, 7)
-        val displayRank = if (flipped) rank else 7 - rank
-        val displayFile = if (flipped) 7 - file else file
-        val idx = displayFile + displayRank * 8
-        onSquareTapped(idx)
+        val dRank = if (flipped) rank else 7 - rank
+        val dFile = if (flipped) 7 - file else file
+        onSquareTapped(dFile + dRank * 8)
         return true
     }
 
@@ -169,46 +248,39 @@ class ChessBoardView @JvmOverloads constructor(
         val sel = selected
         if (sel == null) {
             val p = board.pieceAt(idx) ?: return
-            val isWhite = p.isUpperCase()
-            if (isWhite != board.whiteToMove) return
+            if (p.isUpperCase() != board.whiteToMove) return
             selected = idx
-            legalTargets = board.generateLegalMoves()
-                .filter { it.from == idx }
-                .map { it.to }
-                .toSet()
+            legalTargets = board.generateLegalMoves().filter { it.from == idx }.map { it.to }.toSet()
             invalidate()
             listener?.onSelectionChanged()
             return
         }
-
         if (sel == idx) {
             selected = null
             legalTargets = emptySet()
             invalidate()
             return
         }
-
         val move = board.generateLegalMoves().find { it.from == sel && it.to == idx }
         if (move == null) {
             val p = board.pieceAt(idx)
             if (p != null && p.isUpperCase() == board.whiteToMove) {
                 selected = idx
                 legalTargets = board.generateLegalMoves().filter { it.from == idx }.map { it.to }.toSet()
-                invalidate()
             } else {
                 selected = null
                 legalTargets = emptySet()
-                invalidate()
             }
+            invalidate()
             return
         }
-
         val san = move.toSanApprox(board)
         board.makeMove(move)
         lastFrom = move.from
         lastTo = move.to
         selected = null
         legalTargets = emptySet()
+        arrows = emptyList()
         invalidate()
         listener?.onPositionChanged(board.toFen(), san)
     }
@@ -221,7 +293,6 @@ class ChessBoardView @JvmOverloads constructor(
 
     companion object {
         const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-
         fun normalizeFen(fen: String): String {
             val t = fen.trim()
             val parts = t.split("\\s+".toRegex())
