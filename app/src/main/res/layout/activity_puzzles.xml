@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/background" android:orientation="vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/btnBack" style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="← Back" android:textAllCaps="false" android:textColor="@color/text_secondary" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:gravity="end" android:text="Puzzles" android:textColor="@color/text_primary"
+            android:textSize="18sp" android:textStyle="bold" />
+    </LinearLayout>
+    <com.chessnow.app.ChessBoardView android:id="@+id/boardView"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" />
+    <TextView android:id="@+id/tvInfo" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:textColor="@color/text_secondary" />
+    <TextView android:id="@+id/tvStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="@color/accent" android:textSize="16sp" android:textStyle="bold" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/btnDaily" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="Daily" android:textAllCaps="false" />
+        <Button android:id="@+id/btnNext" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="Next" android:textAllCaps="false" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/background" android:orientation="vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <Button android:id="@+id/btnBack" style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="← Back" android:textAllCaps="false" android:textColor="@color/text_secondary" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:gravity="end" android:text="Play vs Bot" android:textColor="@color/text_primary"
+            android:textSize="18sp" android:textStyle="bold" />
+    </LinearLayout>
+    <com.chessnow.app.ChessBoardView android:id="@+id/boardView"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" />
+    <TextView android:id="@+id/tvStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="Your move (White)" android:textColor="@color/text_secondary" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="Bot Elo" android:textColor="@color/text_secondary" android:textSize="12sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <SeekBar android:id="@+id/seekElo" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:max="240" />
+        <TextView android:id="@+id/tvElo" android:layout_width="48dp" android:layout_height="wrap_content"
+            android:gravity="end" android:text="1200" android:textColor="@color/text_primary" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/btnNew" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="New as White" android:textAllCaps="false" />
+        <Button android:id="@+id/btnNewBlack" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="New as Black" android:textAllCaps="false" />
+    </LinearLayout>
+</LinearLayout>
