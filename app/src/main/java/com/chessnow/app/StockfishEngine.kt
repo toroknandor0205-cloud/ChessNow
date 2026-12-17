@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import java.io.BufferedReader
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -13,20 +12,18 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Stockfish UCI — binary shipped in APK as jniLibs/.../libstockfish.so
- * Copied once to filesDir and executed (reliable chmod + path).
+ * Embedded Stockfish (libstockfish.so) via UCI.
  */
 object StockfishEngine {
 
     private const val TAG = "StockfishEngine"
-    private const val LIB_NAME = "libstockfish.so"
 
-    @Volatile private var process: Process? = null
-    @Volatile private var writer: OutputStreamWriter? = null
-    @Volatile private var reader: BufferedReader? = null
+    private val lock = ReentrantLock()
+    private var process: Process? = null
+    private var writer: OutputStreamWriter? = null
+    private var reader: BufferedReader? = null
     @Volatile private var ready = false
     @Volatile private var lastErr: String? = null
-    private val lock = ReentrantLock()
 
     data class SfResult(
         val bestUci: String,
@@ -111,32 +108,56 @@ object StockfishEngine {
         if (!ensureStarted(context)) return null
         return lock.withLock {
             try {
+                // Strength control: Skill Level covers beginners; UCI_Elo for mid+.
+                // Always re-apply before every search so the SeekBar is respected.
+                val goCmd: String
                 if (eloTarget == null) {
                     sendLocked("setoption name UCI_LimitStrength value false")
                     sendLocked("setoption name Skill Level value 20")
+                    goCmd = "go movetime ${moveTimeMs.coerceAtLeast(400)}"
                 } else {
                     val elo = eloTarget.coerceIn(600, 3190)
-                    if (elo < 1320) {
-                        val skill = ((elo - 600) * 9 / 719).coerceIn(0, 9)
-                        sendLocked("setoption name UCI_LimitStrength value false")
-                        sendLocked("setoption name Skill Level value $skill")
-                    } else {
-                        sendLocked("setoption name Skill Level value 20")
-                        sendLocked("setoption name UCI_LimitStrength value true")
-                        sendLocked("setoption name UCI_Elo value $elo")
+                    when {
+                        elo <= 800 -> {
+                            sendLocked("setoption name UCI_LimitStrength value false")
+                            sendLocked("setoption name Skill Level value 0")
+                            goCmd = "go depth 3"
+                        }
+                        elo <= 1100 -> {
+                            val skill = 1 + ((elo - 800) * 2 / 300)
+                            sendLocked("setoption name UCI_LimitStrength value false")
+                            sendLocked("setoption name Skill Level value ${skill.coerceIn(1, 3)}")
+                            goCmd = "go depth 5"
+                        }
+                        elo < 1320 -> {
+                            val skill = 4 + ((elo - 1100) * 5 / 219)
+                            sendLocked("setoption name UCI_LimitStrength value false")
+                            sendLocked("setoption name Skill Level value ${skill.coerceIn(4, 9)}")
+                            goCmd = "go depth 7"
+                        }
+                        else -> {
+                            sendLocked("setoption name Skill Level value 20")
+                            sendLocked("setoption name UCI_LimitStrength value true")
+                            sendLocked("setoption name UCI_Elo value $elo")
+                            val mt = when {
+                                elo >= 2600 -> moveTimeMs.coerceAtLeast(600)
+                                elo >= 2000 -> moveTimeMs.coerceAtLeast(450)
+                                else -> moveTimeMs.coerceAtLeast(350)
+                            }
+                            goCmd = "go movetime $mt"
+                        }
                     }
                 }
                 sendLocked("setoption name MultiPV value 3")
-                sendLocked("ucinewgame")
                 sendLocked("isready")
                 waitForLocked("readyok", 2500)
 
                 sendLocked("position fen $fen")
-                sendLocked("go movetime $moveTimeMs")
+                sendLocked(goCmd)
 
                 val lines = mutableListOf<PvLine>()
                 var best: String? = null
-                val deadline = System.currentTimeMillis() + moveTimeMs + 3500
+                val deadline = System.currentTimeMillis() + 12_000
                 val r = reader ?: return null
 
                 while (System.currentTimeMillis() < deadline) {
@@ -178,23 +199,32 @@ object StockfishEngine {
 
     private fun parseInfoLine(line: String): PvLine? {
         val parts = line.split(" ")
-        fun after(key: String): String? {
-            val i = parts.indexOf(key)
-            return if (i >= 0 && i + 1 < parts.size) parts[i + 1] else null
+        var multipv = 1
+        var scoreCp: Int? = null
+        var mateIn: Int? = null
+        var pvUci: String? = null
+        var i = 0
+        while (i < parts.size) {
+            when (parts[i]) {
+                "multipv" -> { multipv = parts.getOrNull(i + 1)?.toIntOrNull() ?: 1; i += 2 }
+                "score" -> {
+                    val kind = parts.getOrNull(i + 1)
+                    val value = parts.getOrNull(i + 2)?.toIntOrNull()
+                    when (kind) {
+                        "cp" -> scoreCp = value
+                        "mate" -> mateIn = value
+                    }
+                    i += 3
+                }
+                "pv" -> {
+                    pvUci = parts.getOrNull(i + 1)
+                    break
+                }
+                else -> i++
+            }
         }
-        val mpv = after("multipv")?.toIntOrNull() ?: return null
-        val scoreType = after("score") ?: return null
-        var cp: Int? = null
-        var mate: Int? = null
-        when (scoreType) {
-            "cp" -> cp = after("cp")?.toIntOrNull()
-            "mate" -> mate = after("mate")?.toIntOrNull()
-        }
-        val pvIdx = parts.indexOf("pv")
-        if (pvIdx < 0 || pvIdx + 1 >= parts.size) return null
-        val firstMove = parts[pvIdx + 1]
-        if (firstMove.length < 4) return null
-        return PvLine(mpv, firstMove, cp, mate)
+        val uci = pvUci ?: return null
+        return PvLine(multipv, uci, scoreCp, mateIn)
     }
 
     private fun sendLocked(cmd: String) {
@@ -215,39 +245,20 @@ object StockfishEngine {
     }
 
     private fun resolveBinary(context: Context): File? {
-        val dest = File(context.filesDir, "stockfish")
-        if (dest.exists() && dest.canExecute() && dest.length() > 1_000_000L) {
-            return dest
-        }
+        val native = File(context.applicationInfo.nativeLibraryDir, "libstockfish.so")
+        if (native.exists() && native.canExecute()) return native
 
-        val candidates = mutableListOf<File>()
-        context.applicationInfo.nativeLibraryDir?.let { dir ->
-            candidates += File(dir, LIB_NAME)
-            candidates += File(dir, "stockfish")
-        }
-        try {
-            val libRoot = File(context.applicationInfo.nativeLibraryDir).parentFile
-            libRoot?.listFiles()?.forEach { abiDir ->
-                candidates += File(abiDir, LIB_NAME)
-            }
-        } catch (_: Exception) {}
-
-        val src = candidates.firstOrNull { it.exists() && it.length() > 1_000_000L }
-            ?: return null
+        val out = File(context.filesDir, "stockfish")
+        if (out.exists() && out.length() > 1_000_000 && out.canExecute()) return out
 
         return try {
-            FileInputStream(src).use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            context.assets.open("stockfish").use { input ->
+                FileOutputStream(out).use { output -> input.copyTo(output) }
             }
-            dest.setReadable(true)
-            dest.setExecutable(true)
-            try {
-                Runtime.getRuntime().exec(arrayOf("chmod", "755", dest.absolutePath)).waitFor()
-            } catch (_: Exception) {}
-            if (dest.exists() && dest.length() > 1_000_000L) dest else null
-        } catch (e: Exception) {
-            Log.e(TAG, "copy binary failed", e)
-            if (src.canExecute()) src else null
+            out.setExecutable(true)
+            if (out.exists()) out else null
+        } catch (_: Exception) {
+            if (native.exists()) native else null
         }
     }
 }
