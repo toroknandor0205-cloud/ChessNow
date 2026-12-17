@@ -56,7 +56,9 @@ class ReviewActivity : AppCompatActivity(), ChessBoardView.Listener {
             return
         }
         try {
-            val (fen, plies) = GameSession.parsePgn(pgn)
+            val parsed = GameSession.parsePgn(pgn) ?: throw IllegalArgumentException("empty")
+            val fen = parsed.first
+            val plies = parsed.second
             session.load(fen, plies)
             goTo(0)
             Toast.makeText(this, "Loaded ${plies.size} moves", Toast.LENGTH_SHORT).show()
