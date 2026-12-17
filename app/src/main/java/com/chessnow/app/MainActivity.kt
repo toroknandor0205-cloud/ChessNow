@@ -162,12 +162,13 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
         }
         if (text.contains("[Event") || Regex("""\d+\.""").containsMatchIn(text)) {
             try {
-                val (fen, plies) = GameSession.parsePgn(text)
-                session.load(fen, plies)
+                val parsed = GameSession.parsePgn(text)
+                    ?: throw IllegalArgumentException("empty")
+                session.load(parsed.first, parsed.second)
                 loadFenQuiet(session.currentFen())
                 refreshMoveList()
                 scheduleAnalyze(session.currentFen())
-                Toast.makeText(this, "PGN loaded (${plies.size} moves)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "PGN loaded (${parsed.second.size} moves)", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(this, "PGN parse failed", Toast.LENGTH_SHORT).show()
             }
