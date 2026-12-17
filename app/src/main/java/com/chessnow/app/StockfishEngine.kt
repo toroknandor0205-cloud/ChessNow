@@ -11,9 +11,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/**
- * Embedded Stockfish (libstockfish.so) via UCI.
- */
 object StockfishEngine {
 
     private const val TAG = "StockfishEngine"
@@ -63,7 +60,7 @@ object StockfishEngine {
                     lastErr = "uciok timeout"
                     return false
                 }
-                sendLocked("setoption name MultiPV value 3")
+                sendLocked("setoption name MultiPV value 5")
                 sendLocked("setoption name Threads value 2")
                 sendLocked("setoption name Hash value 64")
                 sendLocked("isready")
@@ -103,13 +100,12 @@ object StockfishEngine {
         context: Context,
         fen: String,
         eloTarget: Int?,
-        moveTimeMs: Int = 500
+        moveTimeMs: Int = 500,
+        multipv: Int = 5
     ): SfResult? {
         if (!ensureStarted(context)) return null
         return lock.withLock {
             try {
-                // Strength control: Skill Level covers beginners; UCI_Elo for mid+.
-                // Always re-apply before every search so the SeekBar is respected.
                 val goCmd: String
                 if (eloTarget == null) {
                     sendLocked("setoption name UCI_LimitStrength value false")
@@ -148,7 +144,7 @@ object StockfishEngine {
                         }
                     }
                 }
-                sendLocked("setoption name MultiPV value 3")
+                sendLocked("setoption name MultiPV value ${multipv.coerceIn(1, 5)}")
                 sendLocked("isready")
                 waitForLocked("readyok", 2500)
 
@@ -157,7 +153,7 @@ object StockfishEngine {
 
                 val lines = mutableListOf<PvLine>()
                 var best: String? = null
-                val deadline = System.currentTimeMillis() + 12_000
+                val deadline = System.currentTimeMillis() + (moveTimeMs + 10_000).toLong().coerceAtMost(30_000)
                 val r = reader ?: return null
 
                 while (System.currentTimeMillis() < deadline) {
