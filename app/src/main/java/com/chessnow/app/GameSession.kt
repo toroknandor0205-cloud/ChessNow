@@ -1,6 +1,6 @@
 package com.chessnow.app
 
-/** Move history with undo/redo. */
+/** Move history with undo/redo and simple PGN support. */
 class GameSession(startFen: String = ChessBoardView.START_FEN) {
 
     data class Ply(val fenBefore: String, val fenAfter: String, val san: String, val uci: String)
@@ -89,8 +89,8 @@ class GameSession(startFen: String = ChessBoardView.START_FEN) {
             val fen = fenMatch?.groupValues?.get(1) ?: ChessBoardView.START_FEN
             var body = text.replace(Regex("""\{[^}]*}"""), " ")
             body = body.replace(Regex("""\([^)]*\)"""), " ")
-            body = body.replace(Regex("""\[[^\]]*]"""), " ")
-            body = body.replace(Regex("""\d+\.\."""), " ")
+            body = body.replace(Regex("""\[[^\]]*\]"""), " ")
+            body = body.replace(Regex("""\d+\.\.\."""), " ")
             body = body.replace(Regex("""\d+\."""), " ")
             body = body.replace(Regex("""1-0|0-1|1/2-1/2|\*"""), " ")
             val tokens = body.split(Regex("\\s+")).filter { it.isNotBlank() }
