@@ -43,11 +43,15 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
         super.onCreate(savedInstanceState)
         binding = ActivityToolsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        overridePendingTransition(R.anim.fade_slide_in, R.anim.fade_out)
 
         binding.boardView.listener = this
         syncFenField()
 
-        binding.btnBack.setOnClickListener { finish() }
+        binding.btnBack.setOnClickListener {
+            finish()
+            overridePendingTransition(R.anim.fade_in, R.anim.fade_slide_out)
+        }
         binding.btnApplyFen.setOnClickListener {
             val fen = binding.etFen.text?.toString().orEmpty().trim()
             if (fen.isBlank()) return@setOnClickListener
@@ -103,6 +107,10 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
                 startService(Intent(this, OverlayService::class.java))
                 Toast.makeText(this, "Overlay started", Toast.LENGTH_SHORT).show()
             }
+        }
+        binding.btnStopOverlay.setOnClickListener {
+            stopService(Intent(this, OverlayService::class.java))
+            Toast.makeText(this, "Overlay stopped", Toast.LENGTH_SHORT).show()
         }
 
         updateClock()
