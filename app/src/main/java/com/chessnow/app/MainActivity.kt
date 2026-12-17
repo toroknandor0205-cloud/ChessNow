@@ -43,32 +43,21 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             binding.boardView.resetStart()
             binding.tvStatus.text = "Starting position"
         }
-
-        binding.btnFlipBoard.setOnClickListener {
-            binding.boardView.flipBoard()
-        }
-
-        binding.btnTurn.setOnClickListener {
-            binding.boardView.flipSideToMove()
-        }
-
+        binding.btnFlipBoard.setOnClickListener { binding.boardView.flipBoard() }
+        binding.btnTurn.setOnClickListener { binding.boardView.flipSideToMove() }
         binding.btnPaste.setOnClickListener { pasteFen() }
 
         lifecycleScope.launch(Dispatchers.IO) {
             try { StockfishEngine.ensureStarted(this@MainActivity) } catch (_: Exception) {}
         }
-
         scheduleAnalyze(ChessBoardView.START_FEN)
     }
 
     override fun onPositionChanged(fen: String, lastSan: String?) {
         val side = fen.trim().split("\\s+".toRegex()).getOrNull(1)
         binding.tvSide.text = if (side == "b") "Black to move" else "White to move"
-        if (lastSan != null) {
-            binding.tvStatus.text = "Played $lastSan — analyzing…"
-        } else {
-            binding.tvStatus.text = "Position updated — analyzing…"
-        }
+        binding.tvStatus.text = if (lastSan != null) "Played $lastSan — analyzing…" else "Analyzing…"
+        binding.boardView.clearArrows()
         scheduleAnalyze(fen)
     }
 
@@ -102,19 +91,25 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
             binding.tvEval.text = result.evalText.ifBlank { "Eval: —" }
 
+            val arrows = result.suggestions.take(3).mapIndexed { i, s ->
+                ChessBoardView.Arrow(s.from, s.to, i)
+            }
+            binding.boardView.setEngineArrows(arrows)
+
             val lines = buildString {
-                result.suggestions.forEachIndexed { i, s ->
-                    val star = if (s.primary) "★ " else "  "
-                    append(star)
-                    append("${i + 1}. ${s.san}")
-                    append("  ")
-                    append(s.uci)
+                result.suggestions.take(3).forEachIndexed { i, s ->
+                    val color = when (i) {
+                        0 -> "🟢"
+                        1 -> "🔵"
+                        else -> "🟡"
+                    }
+                    append("$color ${i + 1}. ${s.san}  ${s.uci}")
                     if (s.percent > 0) append("  ${s.percent}%")
                     append('\n')
                 }
-            }.trim().ifBlank { "No legal moves / no lines" }
+            }.trim().ifBlank { "No lines" }
             binding.tvLines.text = lines
-            binding.tvStatus.text = "Done · Elo $elo"
+            binding.tvStatus.text = "Elo $elo · ${result.suggestions.size} lines"
         }
     }
 }
