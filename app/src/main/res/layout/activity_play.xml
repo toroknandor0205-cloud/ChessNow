@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -8,10 +7,10 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:background="@color/surface"
+        android:layout_height="52dp"
         android:gravity="center_vertical"
-        android:paddingHorizontal="12dp">
+        android:paddingHorizontal="8dp"
+        android:orientation="horizontal">
         <ImageButton
             android:id="@+id/btnBack"
             android:layout_width="40dp"
@@ -24,62 +23,83 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:paddingStart="8dp"
             android:text="Play vs Engine"
             android:textColor="@color/text_primary"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
+        <View
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:background="@drawable/live_dot" />
         <TextView
             android:id="@+id/tvStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Your move (White)"
-            android:textColor="@color/accent"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:text="Your move"
+            android:textColor="@color/text_secondary"
             android:textSize="12sp" />
     </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/border" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:fillViewport="true">
+        android:fillViewport="true"
+        android:overScrollMode="never">
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="12dp">
-
-            <com.chessnow.app.ChessBoardView
-                android:id="@+id/boardView"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
-
-            <TextView
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Engine strength (Elo)"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:background="@drawable/card_border"
+                android:padding="2dp">
+                <com.chessnow.app.ChessBoardView
+                    android:id="@+id/boardView"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+            </FrameLayout>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-                <SeekBar
-                    android:id="@+id/seekElo"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:max="240" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/card_border"
+                android:orientation="vertical"
+                android:padding="12dp">
                 <TextView
-                    android:id="@+id/tvElo"
-                    android:layout_width="48dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="end"
-                    android:text="1200"
-                    android:textColor="@color/text_primary"
-                    android:textStyle="bold" />
+                    android:text="Engine strength"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <SeekBar
+                        android:id="@+id/seekElo"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="240"
+                        android:progressTint="@color/primary"
+                        android:thumbTint="@color/primary" />
+                    <TextView
+                        android:id="@+id/tvElo"
+                        android:layout_width="48dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="1200"
+                        android:textColor="@color/text_primary"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <LinearLayout
@@ -89,19 +109,20 @@
                 android:orientation="horizontal">
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnNew"
+                    style="@style/Widget.ChessNow.Button"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Play as White" />
+                    android:text="Play White" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnNewBlack"
-                    style="@style/Widget.Material3.Button.TonalButton"
+                    style="@style/Widget.ChessNow.Button.Tonal"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:text="Play as Black" />
+                    android:text="Play Black" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
