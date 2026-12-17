@@ -16,6 +16,8 @@
         <item name="fontFamily">@font/geist</item>
         <item name="materialButtonStyle">@style/Widget.ChessNow.Button</item>
         <item name="android:windowActivityTransitions">true</item>
+        <item name="android:windowEnterAnimation">@anim/fade_slide_in</item>
+        <item name="android:windowExitAnimation">@anim/fade_slide_out</item>
     </style>
 
     <style name="Widget.ChessNow.Button" parent="Widget.Material3.Button">
@@ -83,5 +85,17 @@
         <item name="android:fontFamily">@font/geist</item>
         <item name="android:textSize">11sp</item>
         <item name="fontFamily">@font/geist</item>
+    </style>
+
+    <style name="Widget.ChessNow.DockIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">#1A5784D6</item>
+        <item name="android:width">56dp</item>
+        <item name="android:height">32dp</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.ChessNow.DockPill</item>
+    </style>
+
+    <style name="ShapeAppearance.ChessNow.DockPill" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
     </style>
 </resources>
