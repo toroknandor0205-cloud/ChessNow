@@ -1,181 +1,223 @@
 package com.chessnow.app
 
-import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.widget.SeekBar
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.chessnow.app.databinding.ActivityMainBinding
-import rikka.shizuku.Shizuku
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var eloTarget = 2000
 
-    private val SHIZUKU_REQ = 1001
+    companion object {
+        private const val START_FEN =
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) {
-            Toast.makeText(this, "Notification permission recommended", Toast.LENGTH_SHORT).show()
-        }
+        private val WHITE_GLYPH = mapOf(
+            'K' to '♔', 'Q' to '♕', 'R' to '♖', 'B' to '♗', 'N' to '♘', 'P' to '♙'
+        )
+        private val BLACK_GLYPH = mapOf(
+            'k' to '♚', 'q' to '♛', 'r' to '♜', 'b' to '♝', 'n' to '♞', 'p' to '♟'
+        )
     }
-
-    private val shizukuPermissionListener =
-        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode != SHIZUKU_REQ) return@OnRequestPermissionResultListener
-            if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "Shizuku OK — rated games enabled", Toast.LENGTH_LONG).show()
-                updateShizukuStatus()
-            } else {
-                Toast.makeText(this, "Shizuku permission denied", Toast.LENGTH_SHORT).show()
-            }
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ShizukuCapture.init(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        requestNotificationPermissionIfNeeded()
-        try {
-            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
-        } catch (_: Exception) {}
+        ShizukuCapture.init(this)
 
-        binding.btnPermission.setOnClickListener {
-            requestOverlayPermission()
+        binding.etFen.setText(START_FEN)
+        renderBoard(START_FEN)
+        updateSideLabel(START_FEN)
+
+        binding.seekElo.max = 240
+        binding.seekElo.progress = ((eloTarget - 600) / 10).coerceIn(0, 240)
+        binding.tvElo.text = eloTarget.toString()
+        binding.seekElo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                eloTarget = 600 + progress * 10
+                binding.tvElo.text = eloTarget.toString()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        binding.btnStartPos.setOnClickListener {
+            binding.etFen.setText(START_FEN)
+            renderBoard(START_FEN)
+            updateSideLabel(START_FEN)
+            clearResults()
         }
 
-        binding.btnShizuku.setOnClickListener {
-            grantShizuku()
+        binding.btnPaste.setOnClickListener { pasteFen() }
+
+        binding.btnFlipSide.setOnClickListener {
+            val fen = currentFen()
+            val flipped = flipSide(fen)
+            binding.etFen.setText(flipped)
+            renderBoard(flipped)
+            updateSideLabel(flipped)
         }
 
-        binding.btnOpenShizuku.setOnClickListener {
-            openShizukuApp()
-        }
+        binding.btnAnalyze.setOnClickListener { runAnalyze() }
 
-        binding.btnStart.setOnClickListener {
+        binding.btnStartOverlay.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Először engedélyezd az overlay-t", Toast.LENGTH_LONG).show()
-                requestOverlayPermission()
-                return@setOnClickListener
-            }
-            startOverlayService()
-        }
-
-        updateShizukuStatus()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updateShizukuStatus()
-    }
-
-    override fun onDestroy() {
-        try {
-            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-        } catch (_: Exception) {}
-        super.onDestroy()
-    }
-
-    private fun updateShizukuStatus() {
-        val status = try {
-            when {
-                !Shizuku.pingBinder() -> "Shizuku: NINCS FUTVA — indítsd a Shizuku appot"
-                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
-                    "Shizuku: fut, de nincs engedély — nyomd a Grant Shizuku gombot"
-                else -> "Shizuku: OK — secure capture (rated)"
-            }
-        } catch (_: Exception) {
-            "Shizuku: nincs telepítve"
-        }
-        binding.tvShizukuStatus.text = status
-    }
-
-    private fun grantShizuku() {
-        try {
-            if (!Shizuku.pingBinder()) {
-                Toast.makeText(this, "Először indítsd a Shizuku appot (Wireless debugging)", Toast.LENGTH_LONG).show()
-                openShizukuApp()
-                return
-            }
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "Shizuku már OK", Toast.LENGTH_SHORT).show()
-                updateShizukuStatus()
-                return
-            }
-            Shizuku.requestPermission(SHIZUKU_REQ)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Shizuku hiba: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun openShizukuApp() {
-        try {
-            val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            if (launch != null) {
-                startActivity(launch)
-            } else {
                 startActivity(
                     Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://shizuku.rikka.app/download/")
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
                     )
                 )
-            }
-        } catch (e: Exception) {
-            Toast.makeText(this, "Shizuku app not found", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-    }
-
-    private fun requestOverlayPermission() {
-        if (!Settings.canDrawOverlays(this)) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-            Toast.makeText(this, "Kapcsold BE a ChessNow engedélyt a listában", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(this, "Overlay permission already granted", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun startOverlayService() {
-        val intent = Intent(this, OverlayService::class.java)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
+                Toast.makeText(this, "Allow overlay, then try again", Toast.LENGTH_LONG).show()
             } else {
-                startService(intent)
+                startService(Intent(this, OverlayService::class.java))
+                Toast.makeText(this, "Floating panel started", Toast.LENGTH_SHORT).show()
             }
-            val msg = if (ShizukuCapture.isAvailable()) {
-                "Overlay + Shizuku OK — rated games enabled"
-            } else {
-                "Overlay started — for rated games set up Shizuku"
+        }
+
+        // Warm up Stockfish in background
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                StockfishEngine.ensureStarted(this@MainActivity)
+            } catch (_: Exception) {
             }
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Failed to start: ${e.message}", Toast.LENGTH_LONG).show()
-            e.printStackTrace()
+        }
+    }
+
+    private fun currentFen(): String =
+        binding.etFen.text?.toString()?.trim().orEmpty().ifBlank { START_FEN }
+
+    private fun pasteFen() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isBlank()) {
+            Toast.makeText(this, "Clipboard empty", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Accept pure FEN or first line that looks like FEN
+        val fen = extractFen(text) ?: text.lines().firstOrNull()?.trim().orEmpty()
+        if (fen.isBlank() || !fen.contains('/')) {
+            Toast.makeText(this, "No FEN found on clipboard", Toast.LENGTH_SHORT).show()
+            return
+        }
+        binding.etFen.setText(fen)
+        renderBoard(fen)
+        updateSideLabel(fen)
+        clearResults()
+        Toast.makeText(this, "FEN pasted", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun extractFen(raw: String): String? {
+        val cleaned = raw.trim()
+        if (cleaned.contains('/') && cleaned.split("\\s+".toRegex()).size >= 1) {
+            // Prefer a full FEN with side-to-move
+            val parts = cleaned.lines().map { it.trim() }.filter { it.contains('/') }
+            return parts.firstOrNull { it.split("\\s+".toRegex()).size >= 2 } ?: parts.firstOrNull()
+        }
+        return null
+    }
+
+    private fun flipSide(fen: String): String {
+        val parts = fen.trim().split("\\s+".toRegex()).toMutableList()
+        if (parts.size >= 2) {
+            parts[1] = if (parts[1] == "w") "b" else "w"
+            return parts.joinToString(" ")
+        }
+        return fen
+    }
+
+    private fun updateSideLabel(fen: String) {
+        val side = fen.trim().split("\\s+".toRegex()).getOrNull(1)
+        binding.tvSide.text = when (side) {
+            "b" -> "Black to move"
+            else -> "White to move"
+        }
+    }
+
+    private fun clearResults() {
+        binding.tvBest.text = "Best: —"
+        binding.tvEval.text = "Eval: —"
+        binding.tvLines.text = "Lines will appear here"
+        binding.tvStatus.text = "Paste a FEN and tap Analyze"
+    }
+
+    private fun renderBoard(fen: String) {
+        val placement = fen.trim().split("\\s+".toRegex()).firstOrNull() ?: return
+        val ranks = placement.split('/')
+        if (ranks.size != 8) {
+            binding.tvBoard.text = "Invalid FEN"
+            return
+        }
+        val sb = StringBuilder()
+        for (rank in ranks) {
+            for (ch in rank) {
+                when {
+                    ch.isDigit() -> repeat(ch - '0') { sb.append('·').append(' ') }
+                    WHITE_GLYPH.containsKey(ch) -> sb.append(WHITE_GLYPH[ch]).append(' ')
+                    BLACK_GLYPH.containsKey(ch) -> sb.append(BLACK_GLYPH[ch]).append(' ')
+                    else -> sb.append('?').append(' ')
+                }
+            }
+            sb.append('\n')
+        }
+        binding.tvBoard.text = sb.toString().trimEnd()
+    }
+
+    private fun runAnalyze() {
+        var fen = currentFen()
+        // Normalize short FEN (placement only)
+        val parts = fen.split("\\s+".toRegex())
+        if (parts.size == 1 && fen.contains('/')) {
+            fen = "$fen w - - 0 1"
+            binding.etFen.setText(fen)
+        }
+        if (!fen.contains('/')) {
+            Toast.makeText(this, "Invalid FEN", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        renderBoard(fen)
+        updateSideLabel(fen)
+        binding.tvStatus.text = "Analyzing…"
+        binding.btnAnalyze.isEnabled = false
+
+        val elo = eloTarget
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ChessEngine.analyze(fen, this@MainActivity, elo)
+            }
+            binding.btnAnalyze.isEnabled = true
+
+            val best = result.suggestions.firstOrNull()
+            binding.tvBest.text = when {
+                best != null -> "Best: ${ChessEngine.formatBest(best)}"
+                result.moveText.isNotBlank() -> "Best: ${result.moveText}"
+                else -> "Best: —"
+            }
+            binding.tvEval.text = result.evalText.ifBlank { "Eval: —" }
+
+            val lines = result.suggestions.mapIndexed { i, s ->
+                val mark = if (s.primary) "★" else " "
+                "$mark ${i + 1}. ${s.san}  (${s.uci})  ${s.percent}%"
+            }.joinToString("\n").ifBlank { "No lines" }
+            binding.tvLines.text = lines
+            binding.tvStatus.text = "Done · Elo $elo"
         }
     }
 }
