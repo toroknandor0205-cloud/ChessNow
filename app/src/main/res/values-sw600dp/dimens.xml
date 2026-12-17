@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="page_pad">20dp</dimen>
-    <dimen name="page_pad_h">24dp</dimen>
-    <dimen name="board_max">520dp</dimen>
-    <dimen name="dock_margin">24dp</dimen>
+    <dimen name="page_pad_h">28dp</dimen>
+    <dimen name="board_max">480dp</dimen>
+    <dimen name="dock_margin">48dp</dimen>
+    <dimen name="dock_bottom_extra">18dp</dimen>
+    <dimen name="dock_h">72dp</dimen>
     <dimen name="text_title">17sp</dimen>
     <dimen name="text_body">14sp</dimen>
+    <dimen name="text_caption">13sp</dimen>
 </resources>
