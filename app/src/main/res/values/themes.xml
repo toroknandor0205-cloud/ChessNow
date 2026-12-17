@@ -8,4 +8,18 @@
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowBackground">@color/background</item>
     </style>
+
+    <style name="OverlayPill" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingLeft">4dp</item>
+        <item name="android:paddingRight">4dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="backgroundTint">@color/surface2</item>
+        <item name="android:textColor">@color/text_primary</item>
+    </style>
 </resources>
