@@ -24,9 +24,6 @@ object ChessEngine {
         'p' to -100, 'n' to -320, 'b' to -330, 'r' to -500, 'q' to -900, 'k' to 0
     )
 
-    /**
-     * Prefer Stockfish if available. [eloTarget] null = full strength.
-     */
     fun analyze(fen: String, context: Context? = null, eloTarget: Int? = 2000): AnalysisResult {
         if (context != null) {
             val sf = try {
@@ -70,57 +67,32 @@ object ChessEngine {
                 listOf(StockfishEngine.PvLine(1, sf.bestUci, sf.evalCp, sf.mateIn))
             }
 
-            // Softmax-ish weights from score for %
-            val scores = pvs.map { pv ->
-                when {
-                    pv.mateIn != null && pv.mateIn > 0 -> 10000 - pv.mateIn
-                    pv.mateIn != null && pv.mateIn < 0 -> -10000 - pv.mateIn
-                    pv.scoreCp != null -> pv.scoreCp
-                    else -> 0
-                }
-            }
-            val maxS = scores.maxOrNull() ?: 0
-            val weights = scores.map { kotlin.math.exp(((it - maxS) / 120.0).coerceIn(-8.0, 0.0)) }
-            val sum = weights.sum().coerceAtLeast(1e-9)
-            val percents = weights.map { (it / sum * 100).toInt().coerceIn(1, 99) }
-
-            val suggestions = pvs.mapIndexed { i, pv ->
+            val suggestions = pvs.mapIndexed { idx, pv ->
                 val from = uciSquare(pv.uci, 0)
                 val to = uciSquare(pv.uci, 2)
-                val san = try {
-                    val moves = board.generateLegalMoves()
-                    val match = moves.find { it.from == from && it.to == to }
-                    match?.toSanApprox(board) ?: pv.uci
-                } catch (_: Exception) {
-                    pv.uci
+                val moves = board.generateLegalMoves()
+                val match = moves.find { it.from == from && it.to == to }
+                val san = match?.toSanApprox(board) ?: pv.uci
+                val pct = when (idx) {
+                    0 -> 100
+                    1 -> 55
+                    else -> 30
                 }
-                MoveSuggestion(
-                    from = from,
-                    to = to,
-                    san = san,
-                    uci = pv.uci.take(4),
-                    percent = percents.getOrElse(i) { 1 },
-                    primary = i == 0
-                )
-            }.filter { it.uci.length >= 4 }
+                MoveSuggestion(from, to, san, pv.uci, pct, idx == 0)
+            }
 
             val best = suggestions.firstOrNull()
             val bestText = if (best != null) formatBest(best) else sf.bestUci
-
-            AnalysisResult(
-                moveText = bestText,
-                evalText = evalLine,
-                suggestions = suggestions
-            )
-        } catch (e: Exception) {
-            AnalysisResult(sf.bestUci, e.message ?: "SF parse error")
+            AnalysisResult(bestText, evalLine, suggestions)
+        } catch (_: Exception) {
+            AnalysisResult(sf.bestUci, "Eval: —")
         }
     }
 
     private fun uciSquare(uci: String, offset: Int): Int {
         if (uci.length < offset + 2) return 0
-        val file = (uci[offset] - 'a').coerceIn(0, 7)
-        val rank = (uci[offset + 1] - '1').coerceIn(0, 7)
+        val file = uci[offset] - 'a'
+        val rank = uci[offset + 1] - '1'
         return file + rank * 8
     }
 
@@ -134,66 +106,37 @@ object ChessEngine {
             } else {
                 val scored = moves.map { it to scoreMove(board, it) }.sortedByDescending { it.second }
                 val top = scored.take(3)
-                val weights = top.map { kotlin.math.exp(it.second / 180.0) }
-                val sum = weights.sum().coerceAtLeast(1e-9)
-                val percents = weights.map { (it / sum * 100).toInt().coerceIn(1, 99) }
-
-                val suggestions = top.mapIndexed { i, (move, _) ->
+                val max = top.first().second.coerceAtLeast(1)
+                val suggestions = top.mapIndexed { i, (m, sc) ->
                     MoveSuggestion(
-                        from = move.from,
-                        to = move.to,
-                        san = move.toSanApprox(board),
-                        uci = move.toUci(),
-                        percent = percents[i],
-                        primary = i == 0
+                        m.from, m.to, m.toSanApprox(board), m.toUci(),
+                        ((sc * 100.0) / max).toInt().coerceIn(5, 100), i == 0
                     )
                 }
-
                 val best = suggestions.first()
-                val side = if (board.whiteToMove) "White" else "Black"
-                val evalCp = (board.materialEval() / 100.0).coerceIn(-30.0, 30.0)
-                val sign = if (evalCp >= 0) "+" else ""
                 AnalysisResult(
                     moveText = formatBest(best),
-                    evalText = "Eval ($side): $sign${"%.2f".format(evalCp)} (lite)",
+                    evalText = "Eval: ${board.materialEval() / 100.0}",
                     suggestions = suggestions
                 )
             }
         } catch (e: Exception) {
-            AnalysisResult("Invalid FEN", e.message ?: "Parse error")
+            AnalysisResult("Error", e.message ?: "bad fen")
         }
     }
 
     fun formatBest(s: MoveSuggestion): String {
-        val uci = s.uci
-        if (uci.length < 4) return s.san
-        val from = uci.substring(0, 2)
-        val to = uci.substring(2, 4)
-        val name = when {
-            s.san.startsWith("N") -> "Knight"
-            s.san.startsWith("B") -> "Bishop"
-            s.san.startsWith("R") -> "Rook"
-            s.san.startsWith("Q") -> "Queen"
-            s.san.startsWith("K") -> "King"
-            s.san.startsWith("O-O-O") -> "Queenside castle"
-            s.san.startsWith("O-O") -> "Kingside castle"
-            else -> "Pawn"
-        }
-        return if (name.contains("castle")) {
-            "$name ($uci)"
-        } else {
-            "$name $from → $to ($uci)"
-        }
+        val pieceHint = s.san
+        return "$pieceHint (${s.uci})"
     }
 
     private fun scoreMove(board: Board, move: Move): Int {
+        var score = 0
         val copy = board.copy()
         val captured = board.pieceAt(move.to)
+        if (captured != null) score += kotlin.math.abs(pieceValues[captured] ?: 0) * 10
         copy.makeMove(move)
-        var score = 0
-        if (captured != null) {
-            score += kotlin.math.abs(pieceValues[captured] ?: 0)
-        }
+        if (copy.isInCheck()) score += 80
         when (move.toUci()) {
             "e2e4", "e7e5" -> score += 200
             "d2d4", "d7d5" -> score += 190
@@ -261,7 +204,7 @@ object ChessEngine {
                 }
             }
             val rayDirs = listOf(
-                Pair(0, 1), Pair(0, -1), Pair(1, 0), Pair(-1, 0),
+                Pair(1, 0), Pair(-1, 0), Pair(0, 1), Pair(0, -1),
                 Pair(1, 1), Pair(1, -1), Pair(-1, 1), Pair(-1, -1)
             )
             for ((df, dr) in rayDirs) {
@@ -273,34 +216,34 @@ object ChessEngine {
                     if (p != null) {
                         val white = isWhite(p)
                         if (white == byWhite) {
-                            val isRookLike = p == 'R' || p == 'r' || p == 'Q' || p == 'q'
-                            val isBishopLike = p == 'B' || p == 'b' || p == 'Q' || p == 'q'
-                            val orth = df == 0 || dr == 0
-                            if ((orth && isRookLike) || (!orth && isBishopLike)) return true
+                            val up = p.uppercaseChar()
+                            val isDiag = df != 0 && dr != 0
+                            val isOrtho = df == 0 || dr == 0
+                            if (up == 'Q') return true
+                            if (isDiag && up == 'B') return true
+                            if (isOrtho && up == 'R') return true
                         }
                         break
                     }
-                    f += df
-                    r += dr
+                    f += df; r += dr
                 }
             }
             return false
         }
 
         fun generateLegalMoves(): List<Move> {
-            return generatePseudoLegal().filter { move ->
-                val copy = this.copy()
-                copy.makeMove(move)
-                !copy.isInCheckOpposite()
+            return generatePseudoLegal().filter { m ->
+                val c = copy()
+                c.makeMove(m)
+                !c.isInCheckOpposite()
             }
         }
 
         private fun isInCheckOpposite(): Boolean {
-            val ourWhite = !whiteToMove
-            val king = if (ourWhite) 'K' else 'k'
+            val king = if (!whiteToMove) 'K' else 'k'
             val kingSq = squares.indexOf(king)
-            if (kingSq < 0) return true
-            return isSquareAttacked(kingSq, !ourWhite)
+            if (kingSq < 0) return false
+            return isSquareAttacked(kingSq, whiteToMove)
         }
 
         private fun generatePseudoLegal(): List<Move> {
@@ -328,8 +271,6 @@ object ChessEngine {
             val dir = if (white) 1 else -1
             val startRank = if (white) 1 else 6
             val promoRank = if (white) 7 else 0
-            val rank = sq / 8
-            val file = sq % 8
             val one = sq + dir * 8
             if (one in 0..63 && squares[one] == null) {
                 if (one / 8 == promoRank) {
@@ -337,7 +278,7 @@ object ChessEngine {
                         moves.add(Move(sq, one, if (white) promo else promo.lowercaseChar()))
                 } else {
                     moves.add(Move(sq, one))
-                    if (rank == startRank) {
+                    if (sq / 8 == startRank) {
                         val two = sq + dir * 16
                         if (two in 0..63 && squares[two] == null) moves.add(Move(sq, two))
                     }
@@ -345,9 +286,9 @@ object ChessEngine {
             }
             for (df in listOf(-1, 1)) {
                 val t = sq + df + dir * 8
-                if (t in 0..63 && Math.abs((t % 8) - file) == 1) {
-                    val target = squares[t]
-                    if (target != null && isWhite(target) != white) {
+                if (t in 0..63 && Math.abs((t % 8) - (sq % 8)) == 1) {
+                    val cap = squares[t]
+                    if (cap != null && isWhite(cap) != white) {
                         if (t / 8 == promoRank) {
                             for (promo in listOf('Q', 'R', 'B', 'N'))
                                 moves.add(Move(sq, t, if (white) promo else promo.lowercaseChar()))
@@ -358,30 +299,29 @@ object ChessEngine {
         }
 
         private fun genKnight(sq: Int, moves: MutableList<Move>) {
-            val deltas = listOf(1 to 2, 1 to -2, -1 to 2, -1 to -2, 2 to 1, 2 to -1, -2 to 1, -2 to -1)
-            val file = sq % 8
+            val deltas = listOf(
+                Pair(1, 2), Pair(1, -2), Pair(-1, 2), Pair(-1, -2),
+                Pair(2, 1), Pair(2, -1), Pair(-2, 1), Pair(-2, -1)
+            )
             for ((df, dr) in deltas) {
-                val nf = file + df
-                val nr = sq / 8 + dr
-                if (nf in 0..7 && nr in 0..7) {
-                    val t = nf + nr * 8
-                    val target = squares[t]
-                    if (target == null || isWhite(target) != whiteToMove) moves.add(Move(sq, t))
-                }
+                val t = sq + df + dr * 8
+                if (t !in 0..63) continue
+                if (Math.abs((t % 8) - (sq % 8)) != Math.abs(df)) continue
+                val p = squares[t]
+                if (p == null || isWhite(p) != whiteToMove) moves.add(Move(sq, t))
             }
         }
 
         private fun genSliding(sq: Int, dirs: List<Pair<Int, Int>>, moves: MutableList<Move>) {
-            val file = sq % 8
             for ((df, dr) in dirs) {
-                var f = file + df
+                var f = sq % 8 + df
                 var r = sq / 8 + dr
                 while (f in 0..7 && r in 0..7) {
                     val t = f + r * 8
-                    val target = squares[t]
-                    if (target == null) moves.add(Move(sq, t))
+                    val p = squares[t]
+                    if (p == null) moves.add(Move(sq, t))
                     else {
-                        if (isWhite(target) != whiteToMove) moves.add(Move(sq, t))
+                        if (isWhite(p) != whiteToMove) moves.add(Move(sq, t))
                         break
                     }
                     f += df; r += dr
@@ -390,15 +330,12 @@ object ChessEngine {
         }
 
         private fun genKing(sq: Int, moves: MutableList<Move>) {
-            val file = sq % 8
             for (dr in -1..1) for (df in -1..1) {
                 if (dr == 0 && df == 0) continue
-                val nf = file + df
-                val nr = sq / 8 + dr
-                if (nf in 0..7 && nr in 0..7) {
-                    val t = nf + nr * 8
-                    val target = squares[t]
-                    if (target == null || isWhite(target) != whiteToMove) moves.add(Move(sq, t))
+                val t = sq + df + dr * 8
+                if (t in 0..63 && Math.abs((t % 8) - (sq % 8)) <= 1) {
+                    val p = squares[t]
+                    if (p == null || isWhite(p) != whiteToMove) moves.add(Move(sq, t))
                 }
             }
             if (whiteToMove) {
@@ -443,6 +380,34 @@ object ChessEngine {
         }
 
         fun copy(): Board = Board(squares.copyOf(), whiteToMove, castling, epSquare)
+
+        fun toFen(): String {
+            val sb = StringBuilder()
+            for (rank in 7 downTo 0) {
+                var empty = 0
+                for (file in 0..7) {
+                    val p = squares[file + rank * 8]
+                    if (p == null) empty++
+                    else {
+                        if (empty > 0) { sb.append(empty); empty = 0 }
+                        sb.append(p)
+                    }
+                }
+                if (empty > 0) sb.append(empty)
+                if (rank > 0) sb.append('/')
+            }
+            sb.append(if (whiteToMove) " w " else " b ")
+            sb.append(if (castling.isBlank()) "-" else castling)
+            sb.append(' ')
+            if (epSquare == null) sb.append('-')
+            else {
+                val f = epSquare!! % 8
+                val r = epSquare!! / 8
+                sb.append(('a' + f).toChar()).append((1 + r).toString())
+            }
+            sb.append(" 0 1")
+            return sb.toString()
+        }
 
         companion object {
             fun fromFen(fen: String): Board {
