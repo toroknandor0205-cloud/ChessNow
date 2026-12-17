@@ -20,27 +20,22 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ChessNow">
 
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:theme="@style/Theme.ChessNow">
+        <activity android:name=".MainActivity" android:exported="true" android:theme="@style/Theme.ChessNow">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".CapturePermissionActivity"
-            android:exported="false"
+        <activity android:name=".PlayActivity" android:exported="false" />
+        <activity android:name=".PuzzlesActivity" android:exported="false" />
+        <activity android:name=".ReviewActivity" android:exported="false" />
+        <activity android:name=".ToolsActivity" android:exported="false" />
+        <activity android:name=".CapturePermissionActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <service
-            android:name=".OverlayService"
-            android:exported="false"
+        <service android:name=".OverlayService" android:exported="false"
             android:foregroundServiceType="specialUse|mediaProjection">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating chess analysis overlay for learning" />
         </service>
 
