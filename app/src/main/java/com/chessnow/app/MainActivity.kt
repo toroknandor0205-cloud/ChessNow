@@ -160,7 +160,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             Toast.makeText(this, "Clipboard empty", Toast.LENGTH_SHORT).show()
             return
         }
-        if (text.contains("[Event") || Regex("""\\d+\\.""").containsMatchIn(text)) {
+        if (text.contains("[Event") || Regex("""\d+\.""").containsMatchIn(text)) {
             try {
                 val (fen, plies) = GameSession.parsePgn(text)
                 session.load(fen, plies)
@@ -198,8 +198,8 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
             binding.tvEval.text = result.evalText
             val whiteToMove = fen.split(" ").getOrNull(1) != "b"
-            val cp = Regex("""([+-]?\\d+\\.\\d+)""").find(result.evalText)?.groupValues?.get(1)?.toDoubleOrNull()
-            val mate = Regex("""Mate in (\\d+)""").find(result.evalText)?.groupValues?.get(1)?.toIntOrNull()
+            val cp = Regex("""([+-]?\d+\.\d+)""").find(result.evalText)?.groupValues?.get(1)?.toDoubleOrNull()
+            val mate = Regex("""Mate in (\d+)""").find(result.evalText)?.groupValues?.get(1)?.toIntOrNull()
             binding.evalBar.setEvalCp(cp?.let { (it * 100).toInt() }, mate, whiteToMove)
             binding.evalBar.setLabel(cp?.let { "%.1f".format(it) } ?: if (mate != null) "M$mate" else "0")
             binding.boardView.setEngineArrows(
