@@ -4,13 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Geometric knight, safe-zone centered -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M30,70 L54,30 L78,70 Z" />
+        android:fillColor="#F5F5F5"
+        android:pathData="M34,78 L74,78 L72,70 L36,70 Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M40,62 L54,40 L68,62 Z" />
+        android:fillColor="#F5F5F5"
+        android:pathData="M40,70 L40,52 L48,48 L52,40 L58,36 L66,38 L68,46 L62,50 L58,56 L68,62 L68,70 Z" />
     <path
-        android:fillColor="#1A1A1A"
-        android:pathData="M48,55 h12 v8 h-12 z" />
+        android:fillColor="#F5F5F5"
+        android:pathData="M52,40 L48,32 L54,28 L64,30 L68,36 L66,38 L58,36 Z" />
+    <path
+        android:fillColor="#0A0A0A"
+        android:pathData="M56,34 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <path
+        android:fillColor="#0A0A0A"
+        android:pathData="M48,48 L52,42 L54,46 Z" />
 </vector>
