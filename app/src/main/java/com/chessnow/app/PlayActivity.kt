@@ -2,6 +2,7 @@ package com.chessnow.app
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.SeekBar
@@ -38,28 +39,28 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
         })
         binding.btnNew.setOnClickListener {
             playerWhite = true
-            lastFenBefore = null
+            lastFenBefore = ChessBoardView.START_FEN
             binding.boardView.resetStart()
             binding.tvStatus.text = "Your move (White)"
-            binding.tvGrade?.text = ""
+            binding.tvStatus.setTextColor(Color.parseColor("#8A8F98"))
             hideMate()
         }
         binding.btnNewBlack.setOnClickListener {
             playerWhite = false
-            lastFenBefore = null
+            lastFenBefore = ChessBoardView.START_FEN
             binding.boardView.resetStart()
             binding.tvStatus.text = "Engine thinking…"
-            binding.tvGrade?.text = ""
+            binding.tvStatus.setTextColor(Color.parseColor("#8A8F98"))
             hideMate()
             engineMove()
         }
         binding.btnBack.setOnClickListener { finish() }
+        lastFenBefore = ChessBoardView.START_FEN
     }
 
     override fun onPositionChanged(fen: String, lastSan: String?) {
         if (lastSan == null || busy) return
 
-        // Grade player's move
         val before = lastFenBefore
         if (before != null) {
             val uci = guessUci(before, fen) ?: ""
@@ -72,15 +73,15 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
                     }
                 }
                 if (g != null) {
-                    binding.tvGrade?.text = g.grade.label
-                    binding.tvGrade?.setTextColor(g.grade.colorHex.toInt())
                     binding.tvStatus.text = "${g.grade.label} · $lastSan"
+                    binding.tvStatus.setTextColor(g.grade.colorHex.toInt())
                 }
             }
         }
 
         if (isCheckmate(fen)) {
             binding.tvStatus.text = "Checkmate!"
+            binding.tvStatus.setTextColor(Color.parseColor("#00BB7F"))
             showMateWin()
             return
         }
@@ -89,9 +90,15 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
         val playersTurn = (playerWhite && whiteToMove) || (!playerWhite && !whiteToMove)
         if (playersTurn) {
             lastFenBefore = fen
-            binding.tvStatus.text = "Your move"
+            if (binding.tvStatus.text?.contains("Brilliant") != true &&
+                binding.tvStatus.text?.contains("Best") != true &&
+                binding.tvStatus.text?.contains("Blunder") != true
+            ) {
+                binding.tvStatus.text = "Your move"
+            }
         } else {
             binding.tvStatus.text = "Engine thinking…"
+            binding.tvStatus.setTextColor(Color.parseColor("#8A8F98"))
             engineMove()
         }
     }
@@ -118,11 +125,13 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
                         val after = board.toFen()
                         binding.boardView.setFen(after)
                         if (isCheckmate(after)) {
-                            binding.tvStatus.text = "Checkmate — engine wins"
+                            binding.tvStatus.text = "Checkmate — engine"
+                            binding.tvStatus.setTextColor(Color.parseColor("#E61B20"))
                             showMateWin()
                         } else {
                             lastFenBefore = after
-                            binding.tvStatus.text = "Engine: ${best.san} — your move"
+                            binding.tvStatus.text = "Engine: ${best.san}"
+                            binding.tvStatus.setTextColor(Color.parseColor("#8A8F98"))
                         }
                     }
                 } catch (_: Exception) {
@@ -145,13 +154,13 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
     }
 
     private fun showMateWin() {
-        val v = binding.root
-        val scaleX = ObjectAnimator.ofFloat(v, View.SCALE_X, 1f, 1.04f, 1f)
-        val scaleY = ObjectAnimator.ofFloat(v, View.SCALE_Y, 1f, 1.04f, 1f)
-        val alpha = ObjectAnimator.ofFloat(binding.boardView, View.ALPHA, 1f, 0.7f, 1f)
+        val v = binding.boardView
+        val scaleX = ObjectAnimator.ofFloat(v, View.SCALE_X, 1f, 1.06f, 1f)
+        val scaleY = ObjectAnimator.ofFloat(v, View.SCALE_Y, 1f, 1.06f, 1f)
+        val alpha = ObjectAnimator.ofFloat(v, View.ALPHA, 1f, 0.75f, 1f)
         AnimatorSet().apply {
             playTogether(scaleX, scaleY, alpha)
-            duration = 700
+            duration = 800
             start()
         }
         Toast.makeText(this, "♛ Checkmate!", Toast.LENGTH_LONG).show()
@@ -159,8 +168,8 @@ class PlayActivity : AppCompatActivity(), ChessBoardView.Listener {
 
     private fun hideMate() {
         binding.boardView.alpha = 1f
-        binding.root.scaleX = 1f
-        binding.root.scaleY = 1f
+        binding.boardView.scaleX = 1f
+        binding.boardView.scaleY = 1f
     }
 
     private fun guessUci(before: String, after: String): String? {
