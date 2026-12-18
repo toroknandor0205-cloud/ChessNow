@@ -11,8 +11,8 @@ android {
         applicationId = "com.chessnow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "2.4.0"
+        versionCode = 27
+        versionName = "2.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -47,6 +47,13 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/LICENSE.md",
+                "META-INF/LICENSE-notice.md",
+                "META-INF/*.kotlin_module"
+            )
         }
     }
 }
