@@ -5,7 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Typeface
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -14,6 +14,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
+/** Interactive board with geometric pieces (identical on phone and tablet). */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -36,25 +37,34 @@ class ChessBoardView @JvmOverloads constructor(
     private var flipped = false
     private var arrows: List<Arrow> = emptyList()
 
-    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8EDD5") }
-    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#769656") }
-    private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F6F669") }
-    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CDD26A") }
+    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C8D0A8") }
+    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6B8F5E") }
+    private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8D44D") }
+    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B8C45A") }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1B1B1B"); style = Paint.Style.FILL; alpha = 100
+        color = Color.parseColor("#1B1B1B"); style = Paint.Style.FILL; alpha = 110
     }
     private val captureRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; strokeWidth = 5f; alpha = 160
+        color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
     }
-    private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+
+    private val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F4F4F0"); style = Paint.Style.FILL
     }
-    private val pieceOutline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-        style = Paint.Style.STROKE
-        color = Color.parseColor("#111111")
+    private val blackFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#2A2A2A"); style = Paint.Style.FILL
+    }
+    private val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1A1A1A"); style = Paint.Style.STROKE; strokeWidth = 2.2f
+    }
+    private val blackStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0A0A0A"); style = Paint.Style.STROKE; strokeWidth = 2.2f
+    }
+    private val whiteDetail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3A3A3A"); style = Paint.Style.STROKE; strokeWidth = 1.6f
+    }
+    private val blackDetail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D0D0D0"); style = Paint.Style.STROKE; strokeWidth = 1.6f
     }
 
     private val arrowStroke = arrayOf(
@@ -135,9 +145,6 @@ class ChessBoardView @JvmOverloads constructor(
         super.onDraw(canvas)
         val size = min(width, height).toFloat()
         val sq = size / 8f
-        piecePaint.textSize = sq * 0.78f
-        pieceOutline.textSize = sq * 0.78f
-        pieceOutline.strokeWidth = sq * 0.04f
 
         for (rank in 0..7) {
             for (file in 0..7) {
@@ -174,22 +181,88 @@ class ChessBoardView @JvmOverloads constructor(
                 val piece = board.pieceAt(idx) ?: continue
                 val left = file * sq
                 val top = rank * sq
-                val glyph = glyph(piece)
-                val cx = left + sq / 2f
-                val cy = top + sq / 2f - (piecePaint.descent() + piecePaint.ascent()) / 2f
-                if (piece.isUpperCase()) {
-                    piecePaint.color = Color.parseColor("#FAFAFA")
-                    canvas.drawText(glyph, cx, cy, pieceOutline)
-                    canvas.drawText(glyph, cx, cy, piecePaint)
-                } else {
-                    piecePaint.color = Color.parseColor("#1A1A1A")
-                    canvas.drawText(glyph, cx, cy, piecePaint)
-                }
+                drawPiece(canvas, piece, left, top, sq)
             }
         }
 
         arrows.forEachIndexed { i, a ->
             drawArrow(canvas, a.from, a.to, sq, i.coerceAtMost(2))
+        }
+    }
+
+    private fun drawPiece(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
+        val white = p.isUpperCase()
+        val fill = if (white) whiteFill else blackFill
+        val stroke = if (white) whiteStroke else blackStroke
+        val detail = if (white) whiteDetail else blackDetail
+        stroke.strokeWidth = sq * 0.045f
+        detail.strokeWidth = sq * 0.032f
+
+        val cx = left + sq / 2f
+        val cy = top + sq / 2f
+        val s = sq * 0.78f
+        val path = Path()
+
+        when (p.lowercaseChar()) {
+            'p' -> {
+                path.addRoundRect(RectF(cx - s * 0.28f, cy + s * 0.22f, cx + s * 0.28f, cy + s * 0.38f), s * 0.06f, s * 0.06f, Path.Direction.CW)
+                path.addRect(cx - s * 0.10f, cy - s * 0.05f, cx + s * 0.10f, cy + s * 0.25f, Path.Direction.CW)
+                path.addCircle(cx, cy - s * 0.18f, s * 0.18f, Path.Direction.CW)
+            }
+            'r' -> {
+                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.18f, cx + s * 0.30f, cy + s * 0.38f), s * 0.04f, s * 0.04f, Path.Direction.CW)
+                path.addRect(cx - s * 0.22f, cy - s * 0.08f, cx + s * 0.22f, cy + s * 0.22f, Path.Direction.CW)
+                val bw = s * 0.12f
+                val gap = s * 0.06f
+                var x = cx - s * 0.26f
+                repeat(3) {
+                    path.addRect(x, cy - s * 0.32f, x + bw, cy - s * 0.08f, Path.Direction.CW)
+                    x += bw + gap
+                }
+            }
+            'n' -> {
+                path.moveTo(cx - s * 0.28f, cy + s * 0.36f)
+                path.lineTo(cx + s * 0.28f, cy + s * 0.36f)
+                path.lineTo(cx + s * 0.18f, cy + s * 0.10f)
+                path.lineTo(cx + s * 0.30f, cy - s * 0.05f)
+                path.lineTo(cx + s * 0.12f, cy - s * 0.22f)
+                path.lineTo(cx + s * 0.22f, cy - s * 0.34f)
+                path.lineTo(cx - s * 0.02f, cy - s * 0.28f)
+                path.lineTo(cx - s * 0.18f, cy - s * 0.12f)
+                path.lineTo(cx - s * 0.32f, cy - s * 0.02f)
+                path.lineTo(cx - s * 0.22f, cy + s * 0.12f)
+                path.close()
+            }
+            'b' -> {
+                path.addRoundRect(RectF(cx - s * 0.28f, cy + s * 0.22f, cx + s * 0.28f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
+                path.moveTo(cx - s * 0.18f, cy + s * 0.22f)
+                path.quadTo(cx - s * 0.28f, cy - s * 0.05f, cx, cy - s * 0.32f)
+                path.quadTo(cx + s * 0.28f, cy - s * 0.05f, cx + s * 0.18f, cy + s * 0.22f)
+                path.close()
+                path.addCircle(cx, cy - s * 0.36f, s * 0.07f, Path.Direction.CW)
+            }
+            'q' -> {
+                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.22f, cx + s * 0.30f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
+                path.addOval(RectF(cx - s * 0.24f, cy - s * 0.08f, cx + s * 0.24f, cy + s * 0.24f), Path.Direction.CW)
+                val pts = floatArrayOf(-0.28f, -0.10f, 0f, -0.36f, 0.28f, -0.10f, -0.14f, -0.28f, 0.14f, -0.28f)
+                for (i in 0 until pts.size step 2) {
+                    path.addCircle(cx + pts[i] * s, cy + pts[i + 1] * s, s * 0.055f, Path.Direction.CW)
+                }
+            }
+            'k' -> {
+                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.22f, cx + s * 0.30f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
+                path.addOval(RectF(cx - s * 0.22f, cy - s * 0.10f, cx + s * 0.22f, cy + s * 0.24f), Path.Direction.CW)
+                path.addRect(cx - s * 0.05f, cy - s * 0.38f, cx + s * 0.05f, cy - s * 0.12f, Path.Direction.CW)
+                path.addRect(cx - s * 0.14f, cy - s * 0.30f, cx + s * 0.14f, cy - s * 0.22f, Path.Direction.CW)
+            }
+            else -> path.addCircle(cx, cy, s * 0.28f, Path.Direction.CW)
+        }
+
+        canvas.drawPath(path, fill)
+        canvas.drawPath(path, stroke)
+
+        if (p.lowercaseChar() == 'b') {
+            canvas.drawLine(cx, cy - s * 0.22f, cx, cy + s * 0.08f, detail)
         }
     }
 
@@ -283,12 +356,6 @@ class ChessBoardView @JvmOverloads constructor(
         arrows = emptyList()
         invalidate()
         listener?.onPositionChanged(board.toFen(), san)
-    }
-
-    private fun glyph(p: Char): String = when (p) {
-        'K' -> "♔"; 'Q' -> "♕"; 'R' -> "♖"; 'B' -> "♗"; 'N' -> "♘"; 'P' -> "♙"
-        'k' -> "♚"; 'q' -> "♛"; 'r' -> "♜"; 'b' -> "♝"; 'n' -> "♞"; 'p' -> "♟"
-        else -> p.toString()
     }
 
     companion object {
