@@ -1,6 +1,7 @@
 package com.chessnow.app
 
 import android.content.ClipboardManager
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -16,6 +17,7 @@ class ReviewActivity : AppCompatActivity(), ChessBoardView.Listener {
     private lateinit var binding: ActivityReviewBinding
     private val session = GameSession()
     private var analyzeJob: Job? = null
+    private var reviewJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,9 +63,43 @@ class ReviewActivity : AppCompatActivity(), ChessBoardView.Listener {
             val plies = parsed.second
             session.load(fen, plies)
             goTo(0)
-            Toast.makeText(this, "Loaded ${plies.size} moves", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Loaded ${plies.size} moves — reviewing…", Toast.LENGTH_SHORT).show()
+            runFullReview()
         } catch (e: Exception) {
             Toast.makeText(this, "Could not parse PGN: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun runFullReview() {
+        reviewJob?.cancel()
+        val plies = session.allPlies()
+        if (plies.isEmpty()) return
+        binding.tvEval.text = "Reviewing 0/${plies.size}…"
+        reviewJob = lifecycleScope.launch {
+            for (i in plies.indices) {
+                val ply = plies[i]
+                val graded = withContext(Dispatchers.IO) {
+                    try {
+                        MoveGrader.gradePlayedMove(
+                            this@ReviewActivity,
+                            ply.fenBefore,
+                            ply.uci,
+                            ply.san
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (graded != null) {
+                    session.setGradeAt(i, graded.grade, graded.bestSan, graded.lossCp)
+                }
+                binding.tvEval.text = "Reviewing ${i + 1}/${plies.size}…"
+                refreshUi()
+            }
+            val acc = session.accuracyPercent()
+            binding.tvEval.text = if (acc != null) "Review done · Accuracy $acc%" else "Review done"
+            Toast.makeText(this@ReviewActivity, "Full review complete", Toast.LENGTH_SHORT).show()
+            goTo(0)
         }
     }
 
@@ -72,38 +108,52 @@ class ReviewActivity : AppCompatActivity(), ChessBoardView.Listener {
         binding.boardView.setFen(fen)
         binding.boardView.clearArrows()
         refreshUi()
+        // Show grade for current ply if any
+        val moves = session.moveList()
+        val last = moves.lastOrNull()
+        if (last?.grade != null) {
+            binding.tvEval.text = "${last.grade!!.label}" +
+                (last.bestSan?.let { if (it != last.san) " · best $it" else "" } ?: "") +
+                (last.lossCp?.let { " · −${it}cp" } ?: "")
+            binding.tvEval.setTextColor(last.grade!!.colorHex.toInt())
+        }
     }
 
     private fun refreshUi() {
-        val moves = session.moveList()
+        val all = session.allPlies()
         binding.tvPly.text = "${session.cursor()} / ${session.size()}"
         binding.tvOpening.text = OpeningBook.nameForSession(session)
-        if (moves.isEmpty()) {
-            binding.tvMoves.text = "Paste a PGN below to review a game."
+        if (all.isEmpty()) {
+            binding.tvMoves.text = "Paste a PGN below, then Load — full review grades every move."
         } else {
             val sb = StringBuilder()
             var n = 1
             var white = true
-            for ((i, p) in moves.withIndex()) {
+            for ((i, p) in all.withIndex()) {
                 if (white) {
-                    sb.append("$n. ${p.san} ")
+                    sb.append("$n. ")
                     white = false
                 } else {
-                    sb.append("${p.san}  ")
                     white = true
                     n++
                 }
-                if (i == session.cursor() - 1) sb.append("◀ ")
+                sb.append(p.san)
+                p.grade?.let { g ->
+                    if (g.short.isNotEmpty()) sb.append(g.short)
+                    else sb.append("[${g.label.take(3)}]")
+                }
+                if (i == session.cursor() - 1) sb.append(" ◀")
+                sb.append(' ')
             }
             binding.tvMoves.text = sb.toString().trim()
         }
-        binding.tvEval.text = ""
     }
 
     private fun analyzeCurrent() {
         analyzeJob?.cancel()
         val fen = session.currentFen()
         binding.tvEval.text = "Analyzing…"
+        binding.tvEval.setTextColor(Color.parseColor("#8A8F98"))
         analyzeJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 ChessEngine.analyze(fen, this@ReviewActivity, 2200)
