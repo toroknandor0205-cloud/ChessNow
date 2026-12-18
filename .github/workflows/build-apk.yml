@@ -121,15 +121,22 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Verify APK is a valid zip
+      - name: Verify + zipalign + apksigner
         run: |
           set -euo pipefail
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          echo "Raw APK: $APK"
           ls -lh "$APK"
           unzip -t "$APK"
-          cp "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Build-tools: $BUILD_TOOLS"
+          "$BUILD_TOOLS"/zipalign -f -v 4 "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
+          "$BUILD_TOOLS"/apksigner verify --verbose "$GITHUB_WORKSPACE/ChessNow.apk"
           ls -lh "$GITHUB_WORKSPACE/ChessNow.apk"
+          echo "SHA256:"
+          sha256sum "$GITHUB_WORKSPACE/ChessNow.apk"
           unzip -l "$GITHUB_WORKSPACE/ChessNow.apk" | grep -i stockfish || true
+          file "$GITHUB_WORKSPACE/ChessNow.apk"
 
       - name: Upload ChessNow.apk
         uses: actions/upload-artifact@v4
