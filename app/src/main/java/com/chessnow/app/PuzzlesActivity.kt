@@ -8,6 +8,9 @@ import com.chessnow.app.databinding.ActivityPuzzlesBinding
 class PuzzlesActivity : AppCompatActivity(), ChessBoardView.Listener {
     private lateinit var binding: ActivityPuzzlesBinding
     private var puzzle: Puzzle = PuzzleBank.daily()
+    private var solutionIndex = 0
+    private var currentFen: String = ""
+    private var solved = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,31 +29,87 @@ class PuzzlesActivity : AppCompatActivity(), ChessBoardView.Listener {
 
     private fun load(p: Puzzle) {
         puzzle = p
-        binding.boardView.setFen(p.fen)
+        solutionIndex = 0
+        solved = false
+        currentFen = ChessBoardView.normalizeFen(p.fen)
+        binding.boardView.setFen(currentFen)
         binding.tvInfo.text = "Puzzle ${p.id} · ${p.themes} · ~${p.rating}"
-        binding.tvStatus.text = "Find the best move"
+        binding.tvStatus.text = "Find the best move (${p.solutionUci.size} ply)"
     }
 
     override fun onPositionChanged(fen: String, lastSan: String?) {
-        if (lastSan == null) return
-        val expected = puzzle.solutionUci.firstOrNull() ?: return
-        val b = ChessEngine.Board.fromFen(puzzle.fen)
-        val m = b.generateLegalMoves().find { it.toUci() == expected || it.toUci().startsWith(expected.take(4)) }
-        if (m != null) {
-            // Check if user played the solution by comparing resulting fen
-            val copy = b.copy()
-            copy.makeMove(m)
-            if (copy.toFen().split(" ").first() == fen.split(" ").first()) {
-                Toast.makeText(this, "Correct!", Toast.LENGTH_SHORT).show()
-                binding.tvStatus.text = "Solved ✓"
-            } else {
-                Toast.makeText(this, "Try again", Toast.LENGTH_SHORT).show()
-                binding.boardView.setFen(puzzle.fen)
-                binding.tvStatus.text = "Not that move"
-            }
+        if (lastSan == null || solved) return
+
+        val expected = puzzle.solutionUci.getOrNull(solutionIndex)
+        if (expected == null) {
+            binding.tvStatus.text = "Solved ✓"
+            solved = true
+            return
+        }
+
+        val board = try {
+            ChessEngine.Board.fromFen(currentFen)
+        } catch (_: Exception) {
+            binding.boardView.setFen(currentFen)
+            return
+        }
+
+        val played = board.generateLegalMoves().find { m ->
+            val after = board.copy()
+            after.makeMove(m)
+            after.toFen().split(" ").first() == fen.split(" ").first()
+        }
+
+        if (played == null) {
+            Toast.makeText(this, "Illegal — try again", Toast.LENGTH_SHORT).show()
+            binding.boardView.setFen(currentFen)
+            binding.tvStatus.text = "Illegal move"
+            return
+        }
+
+        val playedUci = played.toUci()
+        val ok = playedUci == expected ||
+            playedUci.take(4) == expected.take(4) ||
+            (expected.length >= 4 && playedUci.startsWith(expected.take(4)))
+
+        if (!ok) {
+            Toast.makeText(this, "Not the solution", Toast.LENGTH_SHORT).show()
+            binding.boardView.setFen(currentFen)
+            binding.tvStatus.text = "Wrong — try again"
+            return
+        }
+
+        // Correct ply
+        board.makeMove(played)
+        currentFen = board.toFen()
+        solutionIndex++
+        binding.boardView.setFen(currentFen)
+
+        if (solutionIndex >= puzzle.solutionUci.size) {
+            solved = true
+            binding.tvStatus.text = "Solved ✓  ${puzzle.themes}"
+            Toast.makeText(this, "Correct!", Toast.LENGTH_SHORT).show()
         } else {
-            binding.boardView.setFen(puzzle.fen)
-            binding.tvStatus.text = "Try again"
+            // Opponent reply if next solution move is theirs — auto-play engine side of puzzle line
+            val reply = puzzle.solutionUci.getOrNull(solutionIndex)
+            if (reply != null) {
+                val replyMove = board.generateLegalMoves().find {
+                    it.toUci() == reply || it.toUci().take(4) == reply.take(4)
+                }
+                if (replyMove != null) {
+                    board.makeMove(replyMove)
+                    currentFen = board.toFen()
+                    solutionIndex++
+                    binding.boardView.setFen(currentFen)
+                }
+            }
+            if (solutionIndex >= puzzle.solutionUci.size) {
+                solved = true
+                binding.tvStatus.text = "Solved ✓"
+                Toast.makeText(this, "Correct!", Toast.LENGTH_SHORT).show()
+            } else {
+                binding.tvStatus.text = "Good — continue (${solutionIndex}/${puzzle.solutionUci.size})"
+            }
         }
     }
 
