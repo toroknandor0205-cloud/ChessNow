@@ -14,7 +14,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Interactive board with geometric pieces (identical on phone and tablet). */
+/** Interactive board — geometric pieces with soft shadow (phone + tablet identical). */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -37,10 +37,10 @@ class ChessBoardView @JvmOverloads constructor(
     private var flipped = false
     private var arrows: List<Arrow> = emptyList()
 
-    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C8D0A8") }
-    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6B8F5E") }
+    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D4DCC0") }
+    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5F8A52") }
     private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8D44D") }
-    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B8C45A") }
+    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#A8C45A") }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.FILL; alpha = 110
     }
@@ -48,23 +48,26 @@ class ChessBoardView @JvmOverloads constructor(
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
     }
 
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#40000000"); style = Paint.Style.FILL
+    }
     private val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F4F4F0"); style = Paint.Style.FILL
+        color = Color.parseColor("#F7F6F2"); style = Paint.Style.FILL
     }
     private val blackFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2A2A2A"); style = Paint.Style.FILL
+        color = Color.parseColor("#222226"); style = Paint.Style.FILL
     }
     private val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1A1A1A"); style = Paint.Style.STROKE; strokeWidth = 2.2f
+        color = Color.parseColor("#1A1A1A"); style = Paint.Style.STROKE; strokeWidth = 2.4f
     }
     private val blackStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0A0A0A"); style = Paint.Style.STROKE; strokeWidth = 2.2f
+        color = Color.parseColor("#0A0A0A"); style = Paint.Style.STROKE; strokeWidth = 2.4f
     }
     private val whiteDetail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3A3A3A"); style = Paint.Style.STROKE; strokeWidth = 1.6f
+        color = Color.parseColor("#3A3A3A"); style = Paint.Style.STROKE; strokeWidth = 1.8f
     }
     private val blackDetail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D0D0D0"); style = Paint.Style.STROKE; strokeWidth = 1.6f
+        color = Color.parseColor("#C8C8C8"); style = Paint.Style.STROKE; strokeWidth = 1.8f
     }
 
     private val arrowStroke = arrayOf(
@@ -179,9 +182,7 @@ class ChessBoardView @JvmOverloads constructor(
                 val dFile = if (flipped) 7 - file else file
                 val idx = dFile + dRank * 8
                 val piece = board.pieceAt(idx) ?: continue
-                val left = file * sq
-                val top = rank * sq
-                drawPiece(canvas, piece, left, top, sq)
+                drawPiece(canvas, piece, file * sq, rank * sq, sq)
             }
         }
 
@@ -195,74 +196,83 @@ class ChessBoardView @JvmOverloads constructor(
         val fill = if (white) whiteFill else blackFill
         val stroke = if (white) whiteStroke else blackStroke
         val detail = if (white) whiteDetail else blackDetail
-        stroke.strokeWidth = sq * 0.045f
-        detail.strokeWidth = sq * 0.032f
+        stroke.strokeWidth = sq * 0.05f
+        detail.strokeWidth = sq * 0.034f
 
         val cx = left + sq / 2f
         val cy = top + sq / 2f
-        val s = sq * 0.78f
+        val s = sq * 0.82f
         val path = Path()
 
         when (p.lowercaseChar()) {
             'p' -> {
-                path.addRoundRect(RectF(cx - s * 0.28f, cy + s * 0.22f, cx + s * 0.28f, cy + s * 0.38f), s * 0.06f, s * 0.06f, Path.Direction.CW)
-                path.addRect(cx - s * 0.10f, cy - s * 0.05f, cx + s * 0.10f, cy + s * 0.25f, Path.Direction.CW)
-                path.addCircle(cx, cy - s * 0.18f, s * 0.18f, Path.Direction.CW)
+                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.24f, cx + s * 0.30f, cy + s * 0.40f), s * 0.08f, s * 0.08f, Path.Direction.CW)
+                path.addRoundRect(RectF(cx - s * 0.12f, cy - s * 0.02f, cx + s * 0.12f, cy + s * 0.26f), s * 0.04f, s * 0.04f, Path.Direction.CW)
+                path.addCircle(cx, cy - s * 0.20f, s * 0.20f, Path.Direction.CW)
             }
             'r' -> {
-                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.18f, cx + s * 0.30f, cy + s * 0.38f), s * 0.04f, s * 0.04f, Path.Direction.CW)
-                path.addRect(cx - s * 0.22f, cy - s * 0.08f, cx + s * 0.22f, cy + s * 0.22f, Path.Direction.CW)
-                val bw = s * 0.12f
-                val gap = s * 0.06f
-                var x = cx - s * 0.26f
+                path.addRoundRect(RectF(cx - s * 0.32f, cy + s * 0.20f, cx + s * 0.32f, cy + s * 0.40f), s * 0.05f, s * 0.05f, Path.Direction.CW)
+                path.addRect(cx - s * 0.24f, cy - s * 0.06f, cx + s * 0.24f, cy + s * 0.22f, Path.Direction.CW)
+                val bw = s * 0.13f
+                val gap = s * 0.05f
+                var x = cx - s * 0.28f
                 repeat(3) {
-                    path.addRect(x, cy - s * 0.32f, x + bw, cy - s * 0.08f, Path.Direction.CW)
+                    path.addRect(x, cy - s * 0.34f, x + bw, cy - s * 0.06f, Path.Direction.CW)
                     x += bw + gap
                 }
             }
             'n' -> {
-                path.moveTo(cx - s * 0.28f, cy + s * 0.36f)
-                path.lineTo(cx + s * 0.28f, cy + s * 0.36f)
-                path.lineTo(cx + s * 0.18f, cy + s * 0.10f)
-                path.lineTo(cx + s * 0.30f, cy - s * 0.05f)
-                path.lineTo(cx + s * 0.12f, cy - s * 0.22f)
-                path.lineTo(cx + s * 0.22f, cy - s * 0.34f)
-                path.lineTo(cx - s * 0.02f, cy - s * 0.28f)
-                path.lineTo(cx - s * 0.18f, cy - s * 0.12f)
-                path.lineTo(cx - s * 0.32f, cy - s * 0.02f)
-                path.lineTo(cx - s * 0.22f, cy + s * 0.12f)
+                path.moveTo(cx - s * 0.30f, cy + s * 0.38f)
+                path.lineTo(cx + s * 0.30f, cy + s * 0.38f)
+                path.lineTo(cx + s * 0.20f, cy + s * 0.12f)
+                path.lineTo(cx + s * 0.32f, cy - s * 0.02f)
+                path.lineTo(cx + s * 0.14f, cy - s * 0.20f)
+                path.lineTo(cx + s * 0.26f, cy - s * 0.36f)
+                path.lineTo(cx + s * 0.02f, cy - s * 0.30f)
+                path.lineTo(cx - s * 0.16f, cy - s * 0.14f)
+                path.lineTo(cx - s * 0.34f, cy - s * 0.02f)
+                path.lineTo(cx - s * 0.24f, cy + s * 0.14f)
                 path.close()
             }
             'b' -> {
-                path.addRoundRect(RectF(cx - s * 0.28f, cy + s * 0.22f, cx + s * 0.28f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
-                path.moveTo(cx - s * 0.18f, cy + s * 0.22f)
-                path.quadTo(cx - s * 0.28f, cy - s * 0.05f, cx, cy - s * 0.32f)
-                path.quadTo(cx + s * 0.28f, cy - s * 0.05f, cx + s * 0.18f, cy + s * 0.22f)
+                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.24f, cx + s * 0.30f, cy + s * 0.40f), s * 0.06f, s * 0.06f, Path.Direction.CW)
+                path.moveTo(cx - s * 0.20f, cy + s * 0.24f)
+                path.quadTo(cx - s * 0.30f, cy - s * 0.02f, cx, cy - s * 0.34f)
+                path.quadTo(cx + s * 0.30f, cy - s * 0.02f, cx + s * 0.20f, cy + s * 0.24f)
                 path.close()
-                path.addCircle(cx, cy - s * 0.36f, s * 0.07f, Path.Direction.CW)
+                path.addCircle(cx, cy - s * 0.38f, s * 0.08f, Path.Direction.CW)
             }
             'q' -> {
-                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.22f, cx + s * 0.30f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
-                path.addOval(RectF(cx - s * 0.24f, cy - s * 0.08f, cx + s * 0.24f, cy + s * 0.24f), Path.Direction.CW)
-                val pts = floatArrayOf(-0.28f, -0.10f, 0f, -0.36f, 0.28f, -0.10f, -0.14f, -0.28f, 0.14f, -0.28f)
+                path.addRoundRect(RectF(cx - s * 0.32f, cy + s * 0.24f, cx + s * 0.32f, cy + s * 0.40f), s * 0.06f, s * 0.06f, Path.Direction.CW)
+                path.addOval(RectF(cx - s * 0.26f, cy - s * 0.06f, cx + s * 0.26f, cy + s * 0.26f), Path.Direction.CW)
+                val pts = floatArrayOf(-0.30f, -0.08f, 0f, -0.38f, 0.30f, -0.08f, -0.15f, -0.28f, 0.15f, -0.28f)
                 for (i in 0 until pts.size step 2) {
-                    path.addCircle(cx + pts[i] * s, cy + pts[i + 1] * s, s * 0.055f, Path.Direction.CW)
+                    path.addCircle(cx + pts[i] * s, cy + pts[i + 1] * s, s * 0.06f, Path.Direction.CW)
                 }
             }
             'k' -> {
-                path.addRoundRect(RectF(cx - s * 0.30f, cy + s * 0.22f, cx + s * 0.30f, cy + s * 0.38f), s * 0.05f, s * 0.05f, Path.Direction.CW)
-                path.addOval(RectF(cx - s * 0.22f, cy - s * 0.10f, cx + s * 0.22f, cy + s * 0.24f), Path.Direction.CW)
-                path.addRect(cx - s * 0.05f, cy - s * 0.38f, cx + s * 0.05f, cy - s * 0.12f, Path.Direction.CW)
-                path.addRect(cx - s * 0.14f, cy - s * 0.30f, cx + s * 0.14f, cy - s * 0.22f, Path.Direction.CW)
+                path.addRoundRect(RectF(cx - s * 0.32f, cy + s * 0.24f, cx + s * 0.32f, cy + s * 0.40f), s * 0.06f, s * 0.06f, Path.Direction.CW)
+                path.addOval(RectF(cx - s * 0.24f, cy - s * 0.08f, cx + s * 0.24f, cy + s * 0.26f), Path.Direction.CW)
+                path.addRect(cx - s * 0.055f, cy - s * 0.40f, cx + s * 0.055f, cy - s * 0.10f, Path.Direction.CW)
+                path.addRect(cx - s * 0.16f, cy - s * 0.32f, cx + s * 0.16f, cy - s * 0.22f, Path.Direction.CW)
             }
             else -> path.addCircle(cx, cy, s * 0.28f, Path.Direction.CW)
         }
+
+        // Soft shadow
+        canvas.save()
+        canvas.translate(sq * 0.03f, sq * 0.04f)
+        canvas.drawPath(path, shadowPaint)
+        canvas.restore()
 
         canvas.drawPath(path, fill)
         canvas.drawPath(path, stroke)
 
         if (p.lowercaseChar() == 'b') {
-            canvas.drawLine(cx, cy - s * 0.22f, cx, cy + s * 0.08f, detail)
+            canvas.drawLine(cx, cy - s * 0.22f, cx, cy + s * 0.10f, detail)
+        }
+        if (p.lowercaseChar() == 'n') {
+            canvas.drawCircle(cx + s * 0.06f, cy - s * 0.18f, s * 0.035f, detail)
         }
     }
 
