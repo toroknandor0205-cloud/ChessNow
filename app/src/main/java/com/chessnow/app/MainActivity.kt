@@ -3,6 +3,7 @@ package com.chessnow.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.SeekBar
 import android.widget.Toast
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
     private val session = GameSession()
     private var eloTarget = 2000
     private var analyzeJob: Job? = null
+    private var gradeJob: Job? = null
     private var suppressBoardCallback = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,6 +48,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             val fen = session.undo() ?: return@setOnClickListener
             loadFenQuiet(fen)
             refreshMoveList()
+            binding.tvBest.text = "Best: …"
             scheduleAnalyze(fen)
         }
         binding.btnRedo.setOnClickListener {
@@ -58,15 +61,16 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             session.reset()
             loadFenQuiet(session.currentFen())
             refreshMoveList()
+            binding.tvBest.text = "Best: —"
             scheduleAnalyze(session.currentFen())
         }
         binding.btnFlip.setOnClickListener { binding.boardView.flipBoard() }
         binding.btnPaste.setOnClickListener { pasteClipboard() }
         binding.btnCopyPgn.setOnClickListener {
-            val pgn = session.toPgn()
+            val pgn = session.toAnnotatedPgn()
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("pgn", pgn))
-            Toast.makeText(this, "PGN copied", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Annotated PGN copied", Toast.LENGTH_SHORT).show()
         }
 
         binding.bottomNav.selectedItemId = R.id.nav_analyze
@@ -106,13 +110,52 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             val before = session.currentFen()
             val uci = guessUci(before, fen) ?: "0000"
             session.applyMove(before, fen, lastSan, uci)
+            gradeLastMove(before, uci, lastSan)
         }
         updateSide(fen)
         refreshMoveList()
+        if (isCheckmate(fen)) {
+            binding.tvStatus.text = "Checkmate"
+            binding.tvBest.text = "♛ Checkmate"
+            Toast.makeText(this, "Checkmate!", Toast.LENGTH_LONG).show()
+        }
         scheduleAnalyze(fen)
     }
 
     override fun onSelectionChanged() {}
+
+    private fun gradeLastMove(fenBefore: String, uci: String, san: String) {
+        gradeJob?.cancel()
+        gradeJob = lifecycleScope.launch {
+            binding.tvStatus.text = "Grading…"
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    MoveGrader.gradePlayedMove(this@MainActivity, fenBefore, uci, san)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (result != null) {
+                val idx = session.size() - 1
+                session.setGradeAt(idx, result.grade, result.bestSan, result.lossCp)
+                binding.tvStatus.text = result.grade.label
+                binding.tvStatus.setTextColor(result.grade.colorHex.toInt())
+                refreshMoveList()
+            } else {
+                binding.tvStatus.text = san
+                binding.tvStatus.setTextColor(Color.parseColor("#8A8F98"))
+            }
+        }
+    }
+
+    private fun isCheckmate(fen: String): Boolean {
+        return try {
+            val b = ChessEngine.Board.fromFen(fen)
+            b.generateLegalMoves().isEmpty() && b.isInCheck()
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private fun guessUci(before: String, after: String): String? {
         return try {
@@ -137,18 +180,23 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             binding.tvMoves.text = "Moves: (empty)"
             return
         }
-        val sb = StringBuilder("Moves: ")
+        val sb = StringBuilder()
         var n = 1
         var white = session.startFen().split(" ").getOrNull(1) != "b"
         for (p in moves) {
             if (white) {
-                sb.append("$n. ${p.san} ")
+                sb.append("$n. ")
                 white = false
             } else {
-                sb.append("${p.san} ")
                 white = true
                 n++
             }
+            sb.append(p.san)
+            p.grade?.let { g ->
+                if (g.short.isNotEmpty()) sb.append(g.short)
+                else sb.append(" [${g.label.take(3)}]")
+            }
+            sb.append(' ')
         }
         binding.tvMoves.text = sb.toString().trim()
     }
@@ -160,7 +208,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             Toast.makeText(this, "Clipboard empty", Toast.LENGTH_SHORT).show()
             return
         }
-        if (text.contains("[Event") || Regex("""\d+\.""").containsMatchIn(text)) {
+        if (text.contains("[Event") || Regex("\\d+\\.").containsMatchIn(text)) {
             try {
                 val parsed = GameSession.parsePgn(text)
                     ?: throw IllegalArgumentException("empty")
@@ -199,18 +247,17 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
             binding.tvEval.text = result.evalText
             val whiteToMove = fen.split(" ").getOrNull(1) != "b"
-            val cp = Regex("""([+-]?\d+\.\d+)""").find(result.evalText)?.groupValues?.get(1)?.toDoubleOrNull()
-            val mate = Regex("""Mate in (\d+)""").find(result.evalText)?.groupValues?.get(1)?.toIntOrNull()
+            val cp = Regex("([+-]?\\d+\\.\\d+)").find(result.evalText)?.groupValues?.get(1)?.toDoubleOrNull()
+            val mate = Regex("Mate in (\\d+)").find(result.evalText)?.groupValues?.get(1)?.toIntOrNull()
             binding.evalBar.setEvalCp(cp?.let { (it * 100).toInt() }, mate, whiteToMove)
             binding.evalBar.setLabel(cp?.let { "%.1f".format(it) } ?: if (mate != null) "M$mate" else "0")
             binding.boardView.setEngineArrows(
                 result.suggestions.take(3).mapIndexed { i, s -> ChessBoardView.Arrow(s.from, s.to, i) }
             )
             binding.tvLines.text = result.suggestions.take(3).mapIndexed { i, s ->
-                val mark = listOf("🟢", "🔵", "🟡").getOrElse(i) { "•" }
-                "$mark ${s.san}  ${s.uci}"
+                val mark = listOf("①", "②", "③").getOrElse(i) { "•" }
+                "$mark  ${s.san}   ${s.uci}"
             }.joinToString("\n").ifBlank { "No lines" }
-            binding.tvStatus.text = "Elo $elo"
         }
     }
 }
