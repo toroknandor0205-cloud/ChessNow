@@ -67,4 +67,14 @@ object OpeningBook {
         val uci = session.moveList().map { it.uci }
         return nameFor(uci)
     }
+
+    /** True if this UCI continues a known book line from the empty or partial key matching fen's path is hard; use ply count heuristic via keys. */
+    fun isBookMove(fenBefore: String, playedUci: String): Boolean {
+        val u = playedUci.take(4).lowercase()
+        // Any single first-move or second-move key that ends with this uci counts as book
+        return byMoves.keys.any { key ->
+            val parts = key.split(" ")
+            parts.last() == u && parts.size <= 6
+        }
+    }
 }
