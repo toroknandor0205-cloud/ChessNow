@@ -68,17 +68,20 @@ class GameSession(startFen: String = ChessBoardView.START_FEN) {
     }
 
     fun accuracyPercent(): Int? {
-        val graded = plies.mapNotNull { it.grade }.filter { it != MoveGrade.BOOK && it != MoveGrade.FORCED }
+        val graded = plies.mapNotNull { it.grade }
+            .filter { it != MoveGrade.BOOK && it != MoveGrade.FORCED }
         if (graded.isEmpty()) return null
         var score = 0
         for (g in graded) {
             score += when (g) {
+                MoveGrade.BRILLIANT -> 100
+                MoveGrade.GREAT -> 100
                 MoveGrade.BEST -> 100
                 MoveGrade.EXCELLENT -> 90
                 MoveGrade.GOOD -> 75
                 MoveGrade.INACCURACY -> 40
                 MoveGrade.MISTAKE -> 15
-                MoveGrade.BLUNDER -> 0
+                MoveGrade.BLUNDER, MoveGrade.MISS -> 0
                 else -> 50
             }
         }
@@ -123,7 +126,6 @@ class GameSession(startFen: String = ChessBoardView.START_FEN) {
         return sb.toString().trim()
     }
 
-    /** Jump cursor to ply index (0 = start position). Returns FEN at that point. */
     fun goToPly(index: Int): String {
         cursor = index.coerceIn(0, plies.size)
         return currentFen()
