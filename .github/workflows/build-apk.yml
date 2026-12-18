@@ -121,21 +121,29 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Verify + zipalign + apksigner
+      # Gradle already zipaligns + signs the debug APK.
+      # Re-zipalign after signing strips META-INF and breaks the package
+      # (Samsung "Problem with the app file" / apksigner Missing MANIFEST.MF).
+      - name: Verify signed debug APK
         run: |
           set -euo pipefail
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           echo "Raw APK: $APK"
           ls -lh "$APK"
           unzip -t "$APK"
+          test -s "$APK"
+          SIZE=$(stat -c%s "$APK")
+          echo "Size bytes: $SIZE"
+          test "$SIZE" -gt 20000000
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "Build-tools: $BUILD_TOOLS"
-          "$BUILD_TOOLS"/zipalign -f -v 4 "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
-          "$BUILD_TOOLS"/apksigner verify --verbose "$GITHUB_WORKSPACE/ChessNow.apk"
+          "$BUILD_TOOLS"/apksigner verify --verbose "$APK"
+          "$BUILD_TOOLS"/aapt dump badging "$APK" | head -20
+          cp "$APK" "$GITHUB_WORKSPACE/ChessNow.apk"
           ls -lh "$GITHUB_WORKSPACE/ChessNow.apk"
           echo "SHA256:"
           sha256sum "$GITHUB_WORKSPACE/ChessNow.apk"
-          unzip -l "$GITHUB_WORKSPACE/ChessNow.apk" | grep -i stockfish || true
+          unzip -l "$GITHUB_WORKSPACE/ChessNow.apk" | grep -E 'libstockfish|AndroidManifest|classes' || true
           file "$GITHUB_WORKSPACE/ChessNow.apk"
 
       - name: Upload ChessNow.apk
