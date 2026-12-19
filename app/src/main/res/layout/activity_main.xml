@@ -136,12 +136,14 @@
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnRedo" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Redo" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnStartPos" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Start" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnFlip" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Flip" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnAssistance" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Assistance" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnPaste" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Paste" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnCopyPgn" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PGN" />
                 </LinearLayout>
             </HorizontalScrollView>
 
             <LinearLayout
+                android:id="@+id/panelAssist"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -166,6 +168,7 @@
                 android:textSize="@dimen/text_body" />
 
             <LinearLayout
+                android:id="@+id/rowElo"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
