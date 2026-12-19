@@ -5,7 +5,7 @@
     <string name="nav_play">Play</string>
     <string name="nav_puzzles">Puzzles</string>
     <string name="nav_review">Review</string>
-    <string name="nav_tools">Tools</string>
+    <string name="nav_tools">Settings</string>
     <string name="overlay_permission_title">Overlay Permission</string>
     <string name="overlay_permission_message">ChessNow needs permission to display over other apps.</string>
     <string name="grant_permission">Overlay</string>
