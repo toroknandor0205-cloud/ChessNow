@@ -19,11 +19,27 @@ object AppPrefs {
         RAPID_10("10+0", 600_000L, 0L)
     }
 
+    /** Board colors inspired by Chess.com / Lichess themes. */
     enum class BoardTheme(val label: String, val light: String, val dark: String) {
         CLASSIC("Classic", "#E8EDD7", "#769656"),
-        BLUE("Blue", "#DEE3E6", "#8CA2AD"),
+        GREEN("Green", "#FFFFDD", "#86A666"),
         BROWN("Brown", "#F0D9B5", "#B58863"),
-        GRAY("Gray", "#D8D8D8", "#808080")
+        BLUE("Blue", "#EAE9D2", "#4B7399"),
+        ICY("Icy Sea", "#C5D6E0", "#6F8FA0"),
+        TOURNAMENT("Tournament", "#EFEFEF", "#C3C3C3"),
+        PURPLE("Purple", "#E0D4E8", "#8476A7"),
+        WOOD("Wood", "#E8C992", "#B58863"),
+        DARK("Dark", "#4A4A4A", "#2D2D2D"),
+        NEON("Neon", "#1A1A2E", "#16213E")
+    }
+
+    /** Tone profiles approximating Chess.com move SFX families. */
+    enum class SoundPack(val label: String) {
+        DEFAULT("Default"),
+        CLASSIC("Classic"),
+        WOOD("Wood"),
+        METAL("Metal"),
+        SILENT("Silent")
     }
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -78,6 +94,15 @@ object AppPrefs {
         sp(ctx).edit().putBoolean("sound_on", on).apply()
     }
 
+    fun soundPack(ctx: Context): SoundPack {
+        val v = sp(ctx).getString("sound_pack", SoundPack.DEFAULT.name) ?: SoundPack.DEFAULT.name
+        return runCatching { SoundPack.valueOf(v) }.getOrDefault(SoundPack.DEFAULT)
+    }
+
+    fun setSoundPack(ctx: Context, pack: SoundPack) {
+        sp(ctx).edit().putString("sound_pack", pack.name).apply()
+    }
+
     fun hapticEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("haptic_on", true)
     fun setHapticEnabled(ctx: Context, on: Boolean) {
         sp(ctx).edit().putBoolean("haptic_on", on).apply()
@@ -109,5 +134,10 @@ object AppPrefs {
     fun autoFlip(ctx: Context): Boolean = sp(ctx).getBoolean("auto_flip", true)
     fun setAutoFlip(ctx: Context, on: Boolean) {
         sp(ctx).edit().putBoolean("auto_flip", on).apply()
+    }
+
+    fun showCoordinates(ctx: Context): Boolean = sp(ctx).getBoolean("show_coords", true)
+    fun setShowCoordinates(ctx: Context, on: Boolean) {
+        sp(ctx).edit().putBoolean("show_coords", on).apply()
     }
 }
