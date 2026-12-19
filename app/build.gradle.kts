@@ -11,8 +11,8 @@ android {
         applicationId = "com.chessnow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "2.7.0"
+        versionCode = 34
+        versionName = "2.7.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
