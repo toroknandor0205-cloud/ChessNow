@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -23,6 +24,8 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
     private var analyzeJob: Job? = null
     private var gradeJob: Job? = null
     private var suppressBoardCallback = false
+    /** When false: no arrows, eval, best move, or grading — pure over-the-board play. */
+    private var assistanceOn = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +43,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                scheduleAnalyze(session.currentFen())
+                if (assistanceOn) scheduleAnalyze(session.currentFen())
             }
         })
 
@@ -48,23 +51,26 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             val fen = session.undo() ?: return@setOnClickListener
             loadFenQuiet(fen)
             refreshMoveList()
-            binding.tvBest.text = "Best: …"
-            scheduleAnalyze(fen)
+            if (assistanceOn) {
+                binding.tvBest.text = "Best: …"
+                scheduleAnalyze(fen)
+            }
         }
         binding.btnRedo.setOnClickListener {
             val fen = session.redo() ?: return@setOnClickListener
             loadFenQuiet(fen)
             refreshMoveList()
-            scheduleAnalyze(fen)
+            if (assistanceOn) scheduleAnalyze(fen)
         }
         binding.btnStartPos.setOnClickListener {
             session.reset()
             loadFenQuiet(session.currentFen())
             refreshMoveList()
             binding.tvBest.text = "Best: —"
-            scheduleAnalyze(session.currentFen())
+            if (assistanceOn) scheduleAnalyze(session.currentFen())
         }
         binding.btnFlip.setOnClickListener { binding.boardView.flipBoard() }
+        binding.btnAssistance.setOnClickListener { toggleAssistance() }
         binding.btnPaste.setOnClickListener { pasteClipboard() }
         binding.btnCopyPgn.setOnClickListener {
             val pgn = session.toAnnotatedPgn()
@@ -85,6 +91,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
         }
 
+        applyAssistanceUi()
         lifecycleScope.launch(Dispatchers.IO) {
             try { StockfishEngine.ensureStarted(this@MainActivity) } catch (_: Exception) {}
         }
@@ -95,6 +102,37 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
     override fun onResume() {
         super.onResume()
         binding.bottomNav.selectedItemId = R.id.nav_analyze
+    }
+
+    private fun toggleAssistance() {
+        assistanceOn = !assistanceOn
+        applyAssistanceUi()
+        if (assistanceOn) {
+            scheduleAnalyze(session.currentFen())
+            Toast.makeText(this, "Assistance ON", Toast.LENGTH_SHORT).show()
+        } else {
+            analyzeJob?.cancel()
+            gradeJob?.cancel()
+            binding.boardView.clearArrows()
+            binding.tvBest.text = "Assistance off"
+            binding.tvEval.text = "Play freely"
+            binding.tvLines.text = "No engine help"
+            binding.evalBar.setEvalCp(0, null, true)
+            binding.evalBar.setLabel("—")
+            Toast.makeText(this, "Assistance OFF — pure game", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun applyAssistanceUi() {
+        // Button label shows current state
+        binding.btnAssistance.text = if (assistanceOn) "Assistance ✓" else "Assistance"
+        binding.btnAssistance.setTextColor(
+            Color.parseColor(if (assistanceOn) "#FF6B1A" else "#9A9AA8")
+        )
+        val vis = if (assistanceOn) View.VISIBLE else View.GONE
+        binding.panelAssist.visibility = vis
+        binding.evalBar.visibility = vis
+        binding.rowElo.visibility = vis
     }
 
     private fun loadFenQuiet(fen: String) {
@@ -110,7 +148,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             val before = session.currentFen()
             val uci = guessUci(before, fen) ?: "0000"
             session.applyMove(before, fen, lastSan, uci)
-            gradeLastMove(before, uci, lastSan)
+            if (assistanceOn) gradeLastMove(before, uci, lastSan)
         }
         updateSide(fen)
         refreshMoveList()
@@ -119,12 +157,14 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             binding.tvBest.text = "♛ Checkmate"
             Toast.makeText(this, "Checkmate!", Toast.LENGTH_LONG).show()
         }
-        scheduleAnalyze(fen)
+        if (assistanceOn) scheduleAnalyze(fen)
+        else binding.boardView.clearArrows()
     }
 
     override fun onSelectionChanged() {}
 
     private fun gradeLastMove(fenBefore: String, uci: String, san: String) {
+        if (!assistanceOn) return
         gradeJob?.cancel()
         gradeJob = lifecycleScope.launch {
             binding.tvStatus.text = "Grading…"
@@ -192,9 +232,11 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
                 n++
             }
             sb.append(p.san)
-            p.grade?.let { g ->
-                if (g.short.isNotEmpty()) sb.append(g.short)
-                else sb.append(" [${g.label.take(3)}]")
+            if (assistanceOn) {
+                p.grade?.let { g ->
+                    if (g.short.isNotEmpty()) sb.append(g.short)
+                    else sb.append(" [${g.label.take(3)}]")
+                }
             }
             sb.append(' ')
         }
@@ -215,7 +257,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
                 session.load(parsed.first, parsed.second)
                 loadFenQuiet(session.currentFen())
                 refreshMoveList()
-                scheduleAnalyze(session.currentFen())
+                if (assistanceOn) scheduleAnalyze(session.currentFen())
                 Toast.makeText(this, "PGN loaded (${parsed.second.size} moves)", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(this, "PGN parse failed", Toast.LENGTH_SHORT).show()
@@ -227,12 +269,13 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             session.reset(fen)
             loadFenQuiet(session.currentFen())
             refreshMoveList()
-            scheduleAnalyze(session.currentFen())
+            if (assistanceOn) scheduleAnalyze(session.currentFen())
             Toast.makeText(this, "FEN loaded", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun scheduleAnalyze(fen: String) {
+        if (!assistanceOn) return
         analyzeJob?.cancel()
         analyzeJob = lifecycleScope.launch {
             binding.tvBest.text = "Best: …"
@@ -240,6 +283,7 @@ class MainActivity : AppCompatActivity(), ChessBoardView.Listener {
             val result = withContext(Dispatchers.IO) {
                 ChessEngine.analyze(fen, this@MainActivity, elo)
             }
+            if (!assistanceOn) return@launch
             val best = result.suggestions.firstOrNull()
             binding.tvBest.text = when {
                 best != null -> "Best: ${ChessEngine.formatBest(best)}"
