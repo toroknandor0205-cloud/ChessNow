@@ -13,38 +13,9 @@
         android:gravity="center_vertical"
         android:paddingHorizontal="@dimen/page_pad_h"
         android:orientation="horizontal">
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="@font/geist"
-            android:text="CN"
-            android:textColor="@color/primary"
-            android:textSize="@dimen/text_title"
-            android:textStyle="bold"
-            android:letterSpacing="0.04" />
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontFamily="@font/geist"
-            android:maxLines="1"
-            android:paddingStart="8dp"
-            android:text="ChessNow"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/text_title"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/tvOpening"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="@font/geist"
-            android:maxWidth="160dp"
-            android:maxLines="1"
-            android:text="Starting Position"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/text_caption" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/geist" android:text="CN" android:textColor="@color/primary" android:textSize="@dimen/text_title" android:textStyle="bold" android:letterSpacing="0.04" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/geist" android:maxLines="1" android:paddingStart="8dp" android:text="ChessNow" android:textColor="@color/text_primary" android:textSize="@dimen/text_title" android:textStyle="bold" />
+        <TextView android:id="@+id/tvOpening" android:layout_width="wrap_content" android:layout_height="wrap_content" android:ellipsize="end" android:fontFamily="@font/geist" android:maxWidth="160dp" android:maxLines="1" android:text="Starting Position" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
     </LinearLayout>
     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/border" />
 
@@ -71,26 +42,21 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <View android:layout_width="8dp" android:layout_height="8dp" android:background="@drawable/live_dot" />
-                <TextView
-                    android:id="@+id/tvSide"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/geist"
-                    android:maxLines="1"
-                    android:text="White to move"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/text_body" />
-                <TextView
-                    android:id="@+id/tvStatus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/geist"
-                    android:text="Ready"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/text_caption" />
+                <TextView android:id="@+id/tvSide" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/geist" android:maxLines="1" android:text="White to move" android:textColor="@color/text_primary" android:textSize="@dimen/text_body" />
+                <TextView android:id="@+id/tvStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/geist" android:text="Ready" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
+            </LinearLayout>
+
+            <!-- Clocks only visible when Assistance is OFF -->
+            <LinearLayout
+                android:id="@+id/rowClocks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:visibility="gone">
+                <TextView android:id="@+id/tvClockBlack" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/card_border" android:fontFamily="@font/geist" android:gravity="center" android:padding="10dp" android:text="5:00" android:textColor="@color/text_primary" android:textSize="18sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tvClockWhite" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:background="@drawable/card_border" android:fontFamily="@font/geist" android:gravity="center" android:padding="10dp" android:text="5:00" android:textColor="@color/text_primary" android:textSize="18sp" android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
@@ -98,82 +64,42 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:orientation="horizontal">
-                <com.chessnow.app.EvalBarView
-                    android:id="@+id/evalBar"
-                    android:layout_width="12dp"
-                    android:layout_height="@dimen/board_max"
-                    android:layout_marginEnd="8dp" />
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:maxWidth="@dimen/board_max">
-                    <FrameLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/card_border"
-                        android:padding="2dp">
-                        <com.chessnow.app.ChessBoardView
-                            android:id="@+id/boardView"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content" />
+                <com.chessnow.app.EvalBarView android:id="@+id/evalBar" android:layout_width="12dp" android:layout_height="@dimen/board_max" android:layout_marginEnd="8dp" />
+                <FrameLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:maxWidth="@dimen/board_max">
+                    <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/card_border" android:padding="2dp">
+                        <com.chessnow.app.ChessBoardView android:id="@+id/boardView" android:layout_width="match_parent" android:layout_height="wrap_content" />
                     </FrameLayout>
                 </FrameLayout>
             </LinearLayout>
 
-            <HorizontalScrollView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:overScrollMode="never"
-                android:scrollbars="none">
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:orientation="horizontal">
+            <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:overScrollMode="never" android:scrollbars="none">
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:orientation="horizontal">
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnUndo" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Undo" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnRedo" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Redo" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnStartPos" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Start" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnFlip" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Flip" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnAssistance" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Assistance" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnClock" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Clock" android:visibility="gone" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnPassPlay" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="2P" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnPaste" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Paste" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btnCopyPgn" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PGN" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnSave" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Save" />
                 </LinearLayout>
             </HorizontalScrollView>
 
-            <LinearLayout
-                android:id="@+id/panelAssist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/card_border"
-                android:orientation="vertical"
-                android:padding="12dp">
+            <LinearLayout android:id="@+id/panelAssist" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="@drawable/card_border" android:orientation="vertical" android:padding="12dp">
                 <TextView android:id="@+id/tvBest" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:fontFamily="@font/geist" android:maxLines="2" android:text="Best: —" android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
                 <TextView android:id="@+id/tvEval" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFamily="@font/geist" android:text="Eval: —" android:textColor="@color/accent" android:textSize="@dimen/text_body" />
                 <TextView android:id="@+id/tvLines" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:fontFamily="@font/geist" android:lineSpacingExtra="4dp" android:text="No lines" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/geist" android:text="Depth" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnDepth" style="@style/Widget.ChessNow.Button.Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Normal" />
+                </LinearLayout>
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/tvMoves"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/card_border"
-                android:fontFamily="@font/geist"
-                android:padding="12dp"
-                android:text="Moves: (empty)"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_body" />
+            <TextView android:id="@+id/tvMoves" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="@drawable/card_border" android:fontFamily="@font/geist" android:padding="12dp" android:text="Moves: (empty)" android:textColor="@color/text_secondary" android:textSize="@dimen/text_body" />
 
-            <LinearLayout
-                android:id="@+id/rowElo"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+            <LinearLayout android:id="@+id/rowElo" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="@font/geist" android:text="Elo" android:textColor="@color/text_secondary" android:textSize="@dimen/text_caption" />
                 <SeekBar android:id="@+id/seekElo" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="8dp" android:layout_weight="1" android:max="240" android:progressTint="@color/primary" android:thumbTint="@color/primary" />
                 <TextView android:id="@+id/tvElo" android:layout_width="44dp" android:layout_height="wrap_content" android:fontFamily="@font/geist" android:gravity="end" android:text="2000" android:textColor="@color/text_primary" android:textStyle="bold" />
@@ -181,12 +107,7 @@
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="@dimen/dock_margin"
-        android:paddingTop="4dp"
-        android:paddingBottom="@dimen/dock_bottom_extra">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="@dimen/dock_margin" android:paddingTop="4dp" android:paddingBottom="@dimen/dock_bottom_extra">
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
