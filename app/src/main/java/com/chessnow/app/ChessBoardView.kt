@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -15,7 +16,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Interactive board — Lichess Cburnett pieces (vector assets, identical phone + tablet). */
+/** Interactive board — Lichess Cburnett pieces + official a-h / 1-8 labels. */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -37,6 +38,7 @@ class ChessBoardView @JvmOverloads constructor(
     private var lastTo: Int? = null
     private var flipped = false
     private var arrows: List<Arrow> = emptyList()
+    private var showCoordinates = true
 
     private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8EDD7") }
     private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#769656") }
@@ -47,6 +49,18 @@ class ChessBoardView @JvmOverloads constructor(
     }
     private val captureRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
+    }
+
+    /** Coordinate labels: light on dark squares, dark on light squares (Lichess-style). */
+    private val coordOnLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#769656")
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+    }
+    private val coordOnDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E8EDD7")
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
     }
 
     private val pieceDrawables: Map<Char, Drawable?> = mapOf(
@@ -86,6 +100,11 @@ class ChessBoardView @JvmOverloads constructor(
 
     fun getFen(): String = board.toFen()
     fun isFlipped(): Boolean = flipped
+
+    fun setShowCoordinates(show: Boolean) {
+        showCoordinates = show
+        invalidate()
+    }
 
     fun setEngineArrows(moves: List<Arrow>) {
         arrows = moves.take(3)
@@ -143,6 +162,9 @@ class ChessBoardView @JvmOverloads constructor(
         val size = min(width, height).toFloat()
         val sq = size / 8f
 
+        coordOnLight.textSize = sq * 0.18f
+        coordOnDark.textSize = sq * 0.18f
+
         for (rank in 0..7) {
             for (file in 0..7) {
                 val dRank = if (flipped) rank else 7 - rank
@@ -165,6 +187,21 @@ class ChessBoardView @JvmOverloads constructor(
                     } else {
                         captureRing.strokeWidth = sq * 0.06f
                         canvas.drawCircle(left + sq / 2, top + sq / 2, sq * 0.42f, captureRing)
+                    }
+                }
+
+                if (showCoordinates) {
+                    val labelPaint = if (isLight) coordOnLight else coordOnDark
+                    // Rank numbers on the leftmost file (file 0 on screen)
+                    if (file == 0) {
+                        val rankLabel = (dRank + 1).toString()
+                        canvas.drawText(rankLabel, left + sq * 0.06f, top + sq * 0.22f, labelPaint)
+                    }
+                    // File letters on the bottom rank (rank 7 on screen)
+                    if (rank == 7) {
+                        val fileLabel = ('a' + dFile).toString()
+                        val tw = labelPaint.measureText(fileLabel)
+                        canvas.drawText(fileLabel, left + sq - tw - sq * 0.06f, top + sq - sq * 0.08f, labelPaint)
                     }
                 }
             }
