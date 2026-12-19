@@ -5,39 +5,15 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.chessnow.app.databinding.ActivityToolsBinding
 
 class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
 
     private lateinit var binding: ActivityToolsBinding
-    private val handler = Handler(Looper.getMainLooper())
-    private var whiteMs = 5 * 60_000L
-    private var blackMs = 5 * 60_000L
-    private var whiteTurn = true
-    private var running = false
-
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!running) return
-            if (whiteTurn) {
-                whiteMs = (whiteMs - 100).coerceAtLeast(0)
-            } else {
-                blackMs = (blackMs - 100).coerceAtLeast(0)
-            }
-            updateClock()
-            if (whiteMs == 0L || blackMs == 0L) {
-                running = false
-                Toast.makeText(this@ToolsActivity, "Flag!", Toast.LENGTH_SHORT).show()
-            } else {
-                handler.postDelayed(this, 100)
-            }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +22,9 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
         overridePendingTransition(R.anim.fade_slide_in, R.anim.fade_out)
 
         binding.boardView.listener = this
+        binding.boardView.applyTheme(AppPrefs.boardTheme(this))
         syncFenField()
+        refreshPrefsSummary()
 
         binding.btnBack.setOnClickListener {
             finish()
@@ -79,21 +57,21 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
             syncFenField()
         }
 
-        binding.btnClockStart.setOnClickListener {
-            running = !running
-            if (running) handler.post(tick)
-        }
+        // Reuse clock buttons as settings shortcuts
+        binding.btnClockStart.setOnClickListener { pickTheme() }
         binding.btnClockReset.setOnClickListener {
-            running = false
-            whiteMs = 5 * 60_000L
-            blackMs = 5 * 60_000L
-            whiteTurn = true
-            updateClock()
+            val on = !AppPrefs.soundEnabled(this)
+            AppPrefs.setSoundEnabled(this, on)
+            Toast.makeText(this, if (on) "Sound ON" else "Sound OFF", Toast.LENGTH_SHORT).show()
+            refreshPrefsSummary()
         }
         binding.btnClockSwitch.setOnClickListener {
-            whiteTurn = !whiteTurn
-            updateClock()
+            val on = !AppPrefs.hapticEnabled(this)
+            AppPrefs.setHapticEnabled(this, on)
+            Toast.makeText(this, if (on) "Haptic ON" else "Haptic OFF", Toast.LENGTH_SHORT).show()
+            refreshPrefsSummary()
         }
+        binding.tvClock.setOnClickListener { showHistory() }
 
         binding.btnOverlay.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -112,21 +90,60 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
             stopService(Intent(this, OverlayService::class.java))
             Toast.makeText(this, "Overlay stopped", Toast.LENGTH_SHORT).show()
         }
+    }
 
-        updateClock()
+    private fun refreshPrefsSummary() {
+        val theme = AppPrefs.boardTheme(this).label
+        val sound = if (AppPrefs.soundEnabled(this)) "on" else "off"
+        val haptic = if (AppPrefs.hapticEnabled(this)) "on" else "off"
+        val games = GameHistory.list(this).size
+        binding.tvClock.text = "Theme: $theme · Sound $sound · Haptic $haptic · $games saved\n(tap for history)"
+        binding.btnClockStart.text = "Theme"
+        binding.btnClockReset.text = "Sound"
+        binding.btnClockSwitch.text = "Haptic"
+    }
+
+    private fun pickTheme() {
+        val themes = AppPrefs.BoardTheme.values()
+        AlertDialog.Builder(this)
+            .setTitle("Board theme")
+            .setItems(themes.map { it.label }.toTypedArray()) { _, which ->
+                val t = themes[which]
+                AppPrefs.setBoardTheme(this, t)
+                binding.boardView.applyTheme(t)
+                refreshPrefsSummary()
+            }
+            .show()
+    }
+
+    private fun showHistory() {
+        val games = GameHistory.list(this)
+        if (games.isEmpty()) {
+            Toast.makeText(this, "No saved games yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = games.map {
+            val d = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(it.timestamp))
+            "$d · ${it.title} · ${it.result}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Game history")
+            .setItems(labels) { _, which ->
+                val g = games[which]
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("pgn", g.pgn))
+                Toast.makeText(this, "PGN copied: ${g.title}", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Clear all") { _, _ ->
+                games.forEach { GameHistory.delete(this, it.id) }
+                refreshPrefsSummary()
+            }
+            .show()
     }
 
     private fun syncFenField() {
         binding.etFen.setText(binding.boardView.getFen())
-    }
-
-    private fun updateClock() {
-        fun fmt(ms: Long): String {
-            val s = (ms / 1000).toInt()
-            return "%02d:%02d".format(s / 60, s % 60)
-        }
-        val marker = if (whiteTurn) "●" else "○"
-        binding.tvClock.text = "${fmt(whiteMs)} $marker ${fmt(blackMs)}"
     }
 
     override fun onPositionChanged(fen: String, lastSan: String?) {
@@ -134,10 +151,4 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
     }
 
     override fun onSelectionChanged() {}
-
-    override fun onDestroy() {
-        running = false
-        handler.removeCallbacks(tick)
-        super.onDestroy()
-    }
 }
