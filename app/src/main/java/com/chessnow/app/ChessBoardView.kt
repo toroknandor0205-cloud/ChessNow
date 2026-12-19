@@ -3,12 +3,9 @@ package com.chessnow.app
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -17,7 +14,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Interactive board — 3D-ish geometric pieces (gradient + highlight + shadow). */
+/** Interactive board — Unicode chess glyphs (system 3D style, identical phone + tablet). */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -51,17 +48,20 @@ class ChessBoardView @JvmOverloads constructor(
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
     }
 
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#55000000"); style = Paint.Style.FILL
+    /** Soft drop shadow under the glyph. */
+    private val pieceShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#66000000")
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT
+        isFakeBoldText = false
     }
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND
+
+    /** Main piece glyph — system font renders the classic 3D chess set. */
+    private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT
+        isFakeBoldText = false
     }
-    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL; color = Color.parseColor("#66FFFFFF")
-    }
-    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     private val arrowStroke = arrayOf(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -169,13 +169,14 @@ class ChessBoardView @JvmOverloads constructor(
             }
         }
 
+        // Pieces on top of squares
         for (rank in 0..7) {
             for (file in 0..7) {
                 val dRank = if (flipped) rank else 7 - rank
                 val dFile = if (flipped) 7 - file else file
                 val idx = dFile + dRank * 8
                 val piece = board.pieceAt(idx) ?: continue
-                drawPiece3d(canvas, piece, file * sq, rank * sq, sq)
+                drawPieceGlyph(canvas, piece, file * sq, rank * sq, sq)
             }
         }
 
@@ -184,136 +185,41 @@ class ChessBoardView @JvmOverloads constructor(
         }
     }
 
-    private fun piecePath(kind: Char, cx: Float, cy: Float, s: Float): Path {
-        val path = Path()
-        when (kind) {
-            'p' -> {
-                path.addRoundRect(RectF(cx - s * 0.32f, cy + s * 0.26f, cx + s * 0.32f, cy + s * 0.42f), s * 0.1f, s * 0.1f, Path.Direction.CW)
-                path.addRoundRect(RectF(cx - s * 0.13f, cy - s * 0.02f, cx + s * 0.13f, cy + s * 0.28f), s * 0.05f, s * 0.05f, Path.Direction.CW)
-                path.addCircle(cx, cy - s * 0.22f, s * 0.22f, Path.Direction.CW)
-            }
-            'r' -> {
-                path.addRoundRect(RectF(cx - s * 0.34f, cy + s * 0.22f, cx + s * 0.34f, cy + s * 0.42f), s * 0.06f, s * 0.06f, Path.Direction.CW)
-                path.addRect(cx - s * 0.26f, cy - s * 0.04f, cx + s * 0.26f, cy + s * 0.24f, Path.Direction.CW)
-                val bw = s * 0.14f
-                val gap = s * 0.05f
-                var x = cx - s * 0.30f
-                repeat(3) {
-                    path.addRect(x, cy - s * 0.36f, x + bw, cy - s * 0.04f, Path.Direction.CW)
-                    x += bw + gap
-                }
-            }
-            'n' -> {
-                path.moveTo(cx - s * 0.32f, cy + s * 0.40f)
-                path.lineTo(cx + s * 0.32f, cy + s * 0.40f)
-                path.lineTo(cx + s * 0.22f, cy + s * 0.14f)
-                path.lineTo(cx + s * 0.34f, cy + s * 0.00f)
-                path.lineTo(cx + s * 0.16f, cy - s * 0.18f)
-                path.lineTo(cx + s * 0.28f, cy - s * 0.38f)
-                path.lineTo(cx + s * 0.04f, cy - s * 0.32f)
-                path.lineTo(cx - s * 0.14f, cy - s * 0.12f)
-                path.lineTo(cx - s * 0.36f, cy + s * 0.00f)
-                path.lineTo(cx - s * 0.26f, cy + s * 0.16f)
-                path.close()
-            }
-            'b' -> {
-                path.addRoundRect(RectF(cx - s * 0.32f, cy + s * 0.26f, cx + s * 0.32f, cy + s * 0.42f), s * 0.07f, s * 0.07f, Path.Direction.CW)
-                path.moveTo(cx - s * 0.22f, cy + s * 0.26f)
-                path.quadTo(cx - s * 0.32f, cy + s * 0.00f, cx, cy - s * 0.36f)
-                path.quadTo(cx + s * 0.32f, cy + s * 0.00f, cx + s * 0.22f, cy + s * 0.26f)
-                path.close()
-                path.addCircle(cx, cy - s * 0.40f, s * 0.09f, Path.Direction.CW)
-            }
-            'q' -> {
-                path.addRoundRect(RectF(cx - s * 0.34f, cy + s * 0.26f, cx + s * 0.34f, cy + s * 0.42f), s * 0.07f, s * 0.07f, Path.Direction.CW)
-                path.addOval(RectF(cx - s * 0.28f, cy - s * 0.04f, cx + s * 0.28f, cy + s * 0.28f), Path.Direction.CW)
-                val pts = floatArrayOf(-0.32f, -0.06f, 0f, -0.40f, 0.32f, -0.06f, -0.16f, -0.28f, 0.16f, -0.28f)
-                for (i in 0 until pts.size step 2) {
-                    path.addCircle(cx + pts[i] * s, cy + pts[i + 1] * s, s * 0.065f, Path.Direction.CW)
-                }
-            }
-            'k' -> {
-                path.addRoundRect(RectF(cx - s * 0.34f, cy + s * 0.26f, cx + s * 0.34f, cy + s * 0.42f), s * 0.07f, s * 0.07f, Path.Direction.CW)
-                path.addOval(RectF(cx - s * 0.26f, cy - s * 0.06f, cx + s * 0.26f, cy + s * 0.28f), Path.Direction.CW)
-                path.addRect(cx - s * 0.06f, cy - s * 0.42f, cx + s * 0.06f, cy - s * 0.08f, Path.Direction.CW)
-                path.addRect(cx - s * 0.18f, cy - s * 0.34f, cx + s * 0.18f, cy - s * 0.22f, Path.Direction.CW)
-            }
-            else -> path.addCircle(cx, cy, s * 0.30f, Path.Direction.CW)
-        }
-        return path
+    /** Map FEN char → Unicode chess glyph (same silhouette for both colors). */
+    private fun glyphFor(p: Char): String = when (p) {
+        'K' -> "\u2654" // white king
+        'Q' -> "\u2655"
+        'R' -> "\u2656"
+        'B' -> "\u2657"
+        'N' -> "\u2658"
+        'P' -> "\u2659"
+        'k' -> "\u265A" // black king
+        'q' -> "\u265B"
+        'r' -> "\u265C"
+        'b' -> "\u265D"
+        'n' -> "\u265E"
+        'p' -> "\u265F"
+        else -> ""
     }
 
-    private fun drawPiece3d(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
-        val white = p.isUpperCase()
-        val kind = p.lowercaseChar()
+    private fun drawPieceGlyph(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
+        val glyph = glyphFor(p)
+        if (glyph.isEmpty()) return
+
         val cx = left + sq / 2f
-        val cy = top + sq / 2f
-        val s = sq * 0.84f
-        val path = piecePath(kind, cx, cy, s)
+        // Vertical optical center: glyphs sit a bit high, nudge down
+        val cy = top + sq * 0.55f
+        val textSize = sq * 0.92f
 
-        // Drop shadow (ground)
-        canvas.save()
-        canvas.translate(sq * 0.04f, sq * 0.055f)
-        canvas.drawPath(path, shadowPaint)
-        canvas.restore()
+        pieceShadowPaint.textSize = textSize
+        piecePaint.textSize = textSize
 
-        // Body gradient: light from top-left
-        val topColor = if (white) Color.parseColor("#FFFFFF") else Color.parseColor("#4A4A50")
-        val midColor = if (white) Color.parseColor("#E8E6E0") else Color.parseColor("#2A2A30")
-        val botColor = if (white) Color.parseColor("#C8C4BC") else Color.parseColor("#121216")
-        bodyPaint.shader = LinearGradient(
-            cx - s * 0.4f, cy - s * 0.5f,
-            cx + s * 0.35f, cy + s * 0.5f,
-            intArrayOf(topColor, midColor, botColor),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawPath(path, bodyPaint)
-        bodyPaint.shader = null
+        // Soft shadow (offset)
+        canvas.drawText(glyph, cx + sq * 0.03f, cy + sq * 0.04f, pieceShadowPaint)
 
-        // Edge outline
-        edgePaint.color = if (white) Color.parseColor("#2A2A2A") else Color.parseColor("#000000")
-        edgePaint.strokeWidth = sq * 0.048f
-        canvas.drawPath(path, edgePaint)
-
-        // Specular highlight (upper-left oval)
-        val hx = cx - s * 0.12f
-        val hy = cy - s * 0.18f
-        val hr = s * 0.22f
-        highlightPaint.shader = RadialGradient(
-            hx, hy, hr,
-            intArrayOf(
-                if (white) Color.parseColor("#AAFFFFFF") else Color.parseColor("#55FFFFFF"),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(hx, hy, hr, highlightPaint)
-        highlightPaint.shader = null
-
-        // Piece-specific details
-        detailPaint.strokeWidth = sq * 0.032f
-        detailPaint.color = if (white) Color.parseColor("#555555") else Color.parseColor("#B0B0B0")
-        when (kind) {
-            'b' -> canvas.drawLine(cx, cy - s * 0.22f, cx, cy + s * 0.12f, detailPaint)
-            'n' -> {
-                detailPaint.style = Paint.Style.FILL
-                canvas.drawCircle(cx + s * 0.08f, cy - s * 0.16f, s * 0.04f, detailPaint)
-                detailPaint.style = Paint.Style.STROKE
-            }
-            'q' -> {
-                // small gems already in path; thin ring on body
-                canvas.drawCircle(cx, cy + s * 0.08f, s * 0.12f, detailPaint)
-            }
-            'k' -> {
-                // cross already in path
-            }
-            'r' -> {
-                canvas.drawLine(cx - s * 0.18f, cy + s * 0.06f, cx + s * 0.18f, cy + s * 0.06f, detailPaint)
-            }
-            else -> {}
-        }
+        // Main glyph — system font gives the 3D shaded look on Samsung / Noto
+        piecePaint.color = Color.BLACK // color is in the glyph itself for emoji presentation
+        canvas.drawText(glyph, cx, cy, piecePaint)
     }
 
     private fun squareCenter(sqIndex: Int, sq: Float): Pair<Float, Float> {
