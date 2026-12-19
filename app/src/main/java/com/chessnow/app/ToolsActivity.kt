@@ -10,7 +10,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.chessnow.app.databinding.ActivityToolsBinding
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+/** Settings screen (nav label: Settings). Class kept as ToolsActivity for manifest stability. */
 class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
 
     private lateinit var binding: ActivityToolsBinding
@@ -23,55 +27,37 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
 
         binding.boardView.listener = this
         binding.boardView.applyTheme(AppPrefs.boardTheme(this))
-        syncFenField()
-        refreshPrefsSummary()
+        binding.boardView.setShowCoordinates(AppPrefs.showCoordinates(this))
 
         binding.btnBack.setOnClickListener {
             finish()
             overridePendingTransition(R.anim.fade_in, R.anim.fade_slide_out)
         }
-        binding.btnApplyFen.setOnClickListener {
-            val fen = binding.etFen.text?.toString().orEmpty().trim()
-            if (fen.isBlank()) return@setOnClickListener
-            try {
-                binding.boardView.setFen(fen)
-                syncFenField()
-                Toast.makeText(this, "FEN applied", Toast.LENGTH_SHORT).show()
-            } catch (_: Exception) {
-                Toast.makeText(this, "Invalid FEN", Toast.LENGTH_SHORT).show()
-            }
+
+        binding.switchSound.isChecked = AppPrefs.soundEnabled(this)
+        binding.switchHaptic.isChecked = AppPrefs.hapticEnabled(this)
+        binding.switchCoords.isChecked = AppPrefs.showCoordinates(this)
+        binding.switchAutoFlip.isChecked = AppPrefs.autoFlip(this)
+
+        binding.switchSound.setOnCheckedChangeListener { _, on ->
+            AppPrefs.setSoundEnabled(this, on)
+            if (on) SoundHelper.playMove(this)
         }
-        binding.btnCopyFen.setOnClickListener {
-            val fen = binding.boardView.getFen()
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("fen", fen))
-            Toast.makeText(this, "FEN copied", Toast.LENGTH_SHORT).show()
+        binding.switchHaptic.setOnCheckedChangeListener { _, on ->
+            AppPrefs.setHapticEnabled(this, on)
+            if (on) SoundHelper.playMove(this)
         }
-        binding.btnStart.setOnClickListener {
-            binding.boardView.resetStart()
-            syncFenField()
+        binding.switchCoords.setOnCheckedChangeListener { _, on ->
+            AppPrefs.setShowCoordinates(this, on)
+            binding.boardView.setShowCoordinates(on)
         }
-        binding.btnFlip.setOnClickListener { binding.boardView.flipBoard() }
-        binding.btnSide.setOnClickListener {
-            binding.boardView.flipSideToMove()
-            syncFenField()
+        binding.switchAutoFlip.setOnCheckedChangeListener { _, on ->
+            AppPrefs.setAutoFlip(this, on)
         }
 
-        // Reuse clock buttons as settings shortcuts
-        binding.btnClockStart.setOnClickListener { pickTheme() }
-        binding.btnClockReset.setOnClickListener {
-            val on = !AppPrefs.soundEnabled(this)
-            AppPrefs.setSoundEnabled(this, on)
-            Toast.makeText(this, if (on) "Sound ON" else "Sound OFF", Toast.LENGTH_SHORT).show()
-            refreshPrefsSummary()
-        }
-        binding.btnClockSwitch.setOnClickListener {
-            val on = !AppPrefs.hapticEnabled(this)
-            AppPrefs.setHapticEnabled(this, on)
-            Toast.makeText(this, if (on) "Haptic ON" else "Haptic OFF", Toast.LENGTH_SHORT).show()
-            refreshPrefsSummary()
-        }
-        binding.tvClock.setOnClickListener { showHistory() }
+        binding.btnTheme.setOnClickListener { pickTheme() }
+        binding.btnSoundPack.setOnClickListener { pickSoundPack() }
+        binding.btnHistory.setOnClickListener { showHistory() }
 
         binding.btnOverlay.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -90,17 +76,15 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
             stopService(Intent(this, OverlayService::class.java))
             Toast.makeText(this, "Overlay stopped", Toast.LENGTH_SHORT).show()
         }
+
+        refreshLabels()
     }
 
-    private fun refreshPrefsSummary() {
-        val theme = AppPrefs.boardTheme(this).label
-        val sound = if (AppPrefs.soundEnabled(this)) "on" else "off"
-        val haptic = if (AppPrefs.hapticEnabled(this)) "on" else "off"
-        val games = GameHistory.list(this).size
-        binding.tvClock.text = "Theme: $theme · Sound $sound · Haptic $haptic · $games saved\n(tap for history)"
-        binding.btnClockStart.text = "Theme"
-        binding.btnClockReset.text = "Sound"
-        binding.btnClockSwitch.text = "Haptic"
+    private fun refreshLabels() {
+        binding.tvThemeValue.text = AppPrefs.boardTheme(this).label
+        binding.tvSoundPack.text = "Pack: ${AppPrefs.soundPack(this).label}"
+        val n = GameHistory.list(this).size
+        binding.tvHistoryCount.text = "$n saved game${if (n == 1) "" else "s"}"
     }
 
     private fun pickTheme() {
@@ -111,7 +95,23 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
                 val t = themes[which]
                 AppPrefs.setBoardTheme(this, t)
                 binding.boardView.applyTheme(t)
-                refreshPrefsSummary()
+                refreshLabels()
+                SoundHelper.playMove(this)
+            }
+            .show()
+    }
+
+    private fun pickSoundPack() {
+        val packs = AppPrefs.SoundPack.values()
+        AlertDialog.Builder(this)
+            .setTitle("Sound pack")
+            .setItems(packs.map { it.label }.toTypedArray()) { _, which ->
+                val p = packs[which]
+                AppPrefs.setSoundPack(this, p)
+                AppPrefs.setSoundEnabled(this, p != AppPrefs.SoundPack.SILENT)
+                binding.switchSound.isChecked = AppPrefs.soundEnabled(this)
+                refreshLabels()
+                if (p != AppPrefs.SoundPack.SILENT) SoundHelper.previewPack(this, p)
             }
             .show()
     }
@@ -122,11 +122,8 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
             Toast.makeText(this, "No saved games yet", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = games.map {
-            val d = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
-                .format(java.util.Date(it.timestamp))
-            "$d · ${it.title} · ${it.result}"
-        }.toTypedArray()
+        val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        val labels = games.map { "${fmt.format(Date(it.timestamp))} · ${it.title} · ${it.result}" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Game history")
             .setItems(labels) { _, which ->
@@ -137,18 +134,11 @@ class ToolsActivity : AppCompatActivity(), ChessBoardView.Listener {
             }
             .setNeutralButton("Clear all") { _, _ ->
                 games.forEach { GameHistory.delete(this, it.id) }
-                refreshPrefsSummary()
+                refreshLabels()
             }
             .show()
     }
 
-    private fun syncFenField() {
-        binding.etFen.setText(binding.boardView.getFen())
-    }
-
-    override fun onPositionChanged(fen: String, lastSan: String?) {
-        binding.etFen.setText(fen)
-    }
-
+    override fun onPositionChanged(fen: String, lastSan: String?) {}
     override fun onSelectionChanged() {}
 }
