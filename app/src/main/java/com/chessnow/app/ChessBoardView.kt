@@ -5,16 +5,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.content.ContextCompat
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Interactive board — Unicode chess glyphs (system 3D style, identical phone + tablet). */
+/** Interactive board — Lichess Cburnett pieces (vector assets, identical phone + tablet). */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -37,10 +38,10 @@ class ChessBoardView @JvmOverloads constructor(
     private var flipped = false
     private var arrows: List<Arrow> = emptyList()
 
-    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D4DCC0") }
-    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5F8A52") }
-    private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8D44D") }
-    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#A8C45A") }
+    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8EDD7") }
+    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#769656") }
+    private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F6F669") }
+    private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CDD26A") }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.FILL; alpha = 110
     }
@@ -48,20 +49,20 @@ class ChessBoardView @JvmOverloads constructor(
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
     }
 
-    /** Soft drop shadow under the glyph. */
-    private val pieceShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#66000000")
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT
-        isFakeBoldText = false
-    }
-
-    /** Main piece glyph — system font renders the classic 3D chess set. */
-    private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT
-        isFakeBoldText = false
-    }
+    private val pieceDrawables: Map<Char, Drawable?> = mapOf(
+        'K' to ContextCompat.getDrawable(context, R.drawable.piece_wk),
+        'Q' to ContextCompat.getDrawable(context, R.drawable.piece_wq),
+        'R' to ContextCompat.getDrawable(context, R.drawable.piece_wr),
+        'B' to ContextCompat.getDrawable(context, R.drawable.piece_wb),
+        'N' to ContextCompat.getDrawable(context, R.drawable.piece_wn),
+        'P' to ContextCompat.getDrawable(context, R.drawable.piece_wp),
+        'k' to ContextCompat.getDrawable(context, R.drawable.piece_bk),
+        'q' to ContextCompat.getDrawable(context, R.drawable.piece_bq),
+        'r' to ContextCompat.getDrawable(context, R.drawable.piece_br),
+        'b' to ContextCompat.getDrawable(context, R.drawable.piece_bb),
+        'n' to ContextCompat.getDrawable(context, R.drawable.piece_bn),
+        'p' to ContextCompat.getDrawable(context, R.drawable.piece_bp)
+    )
 
     private val arrowStroke = arrayOf(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -169,14 +170,13 @@ class ChessBoardView @JvmOverloads constructor(
             }
         }
 
-        // Pieces on top of squares
         for (rank in 0..7) {
             for (file in 0..7) {
                 val dRank = if (flipped) rank else 7 - rank
                 val dFile = if (flipped) 7 - file else file
                 val idx = dFile + dRank * 8
                 val piece = board.pieceAt(idx) ?: continue
-                drawPieceGlyph(canvas, piece, file * sq, rank * sq, sq)
+                drawPieceAsset(canvas, piece, file * sq, rank * sq, sq)
             }
         }
 
@@ -185,41 +185,16 @@ class ChessBoardView @JvmOverloads constructor(
         }
     }
 
-    /** Map FEN char → Unicode chess glyph (same silhouette for both colors). */
-    private fun glyphFor(p: Char): String = when (p) {
-        'K' -> "\u2654" // white king
-        'Q' -> "\u2655"
-        'R' -> "\u2656"
-        'B' -> "\u2657"
-        'N' -> "\u2658"
-        'P' -> "\u2659"
-        'k' -> "\u265A" // black king
-        'q' -> "\u265B"
-        'r' -> "\u265C"
-        'b' -> "\u265D"
-        'n' -> "\u265E"
-        'p' -> "\u265F"
-        else -> ""
-    }
-
-    private fun drawPieceGlyph(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
-        val glyph = glyphFor(p)
-        if (glyph.isEmpty()) return
-
-        val cx = left + sq / 2f
-        // Vertical optical center: glyphs sit a bit high, nudge down
-        val cy = top + sq * 0.55f
-        val textSize = sq * 0.92f
-
-        pieceShadowPaint.textSize = textSize
-        piecePaint.textSize = textSize
-
-        // Soft shadow (offset)
-        canvas.drawText(glyph, cx + sq * 0.03f, cy + sq * 0.04f, pieceShadowPaint)
-
-        // Main glyph — system font gives the 3D shaded look on Samsung / Noto
-        piecePaint.color = Color.BLACK // color is in the glyph itself for emoji presentation
-        canvas.drawText(glyph, cx, cy, piecePaint)
+    private fun drawPieceAsset(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
+        val d = pieceDrawables[p] ?: return
+        val pad = sq * 0.06f
+        d.setBounds(
+            (left + pad).toInt(),
+            (top + pad).toInt(),
+            (left + sq - pad).toInt(),
+            (top + sq - pad).toInt()
+        )
+        d.draw(canvas)
     }
 
     private fun squareCenter(sqIndex: Int, sq: Float): Pair<Float, Float> {
