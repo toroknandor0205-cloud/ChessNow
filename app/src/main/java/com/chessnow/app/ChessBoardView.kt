@@ -16,7 +16,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Interactive board — Lichess Cburnett pieces + official a-h / 1-8 labels. */
+/** Interactive board — Cburnett pieces, a-h/1-8, themes, long-press arrows. */
 class ChessBoardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -37,11 +37,15 @@ class ChessBoardView @JvmOverloads constructor(
     private var lastFrom: Int? = null
     private var lastTo: Int? = null
     private var flipped = false
-    private var arrows: List<Arrow> = emptyList()
+    private var engineArrows: List<Arrow> = emptyList()
+    private var userArrows: MutableList<Arrow> = mutableListOf()
     private var showCoordinates = true
 
-    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8EDD7") }
-    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#769656") }
+    private var arrowDrawFrom: Int? = null
+    private var longPressArmed = false
+
+    private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F6F669") }
     private val lastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CDD26A") }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -51,14 +55,11 @@ class ChessBoardView @JvmOverloads constructor(
         color = Color.parseColor("#1B1B1B"); style = Paint.Style.STROKE; alpha = 170
     }
 
-    /** Coordinate labels: light on dark squares, dark on light squares (Lichess-style). */
     private val coordOnLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#769656")
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.LEFT
     }
     private val coordOnDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E8EDD7")
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.LEFT
     }
@@ -90,13 +91,37 @@ class ChessBoardView @JvmOverloads constructor(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#F59E0B"); style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND; alpha = 170
+        },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EF4444"); style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND; alpha = 200
         }
     )
     private val arrowFill = arrayOf(
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22C55E"); alpha = 210 },
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6"); alpha = 190 },
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B"); alpha = 170 }
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B"); alpha = 170 },
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444"); alpha = 200 }
     )
+
+    private val longPressRunnable = Runnable {
+        longPressArmed = true
+        arrowDrawFrom = selected ?: squareAtLastDown
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+    private var squareAtLastDown: Int? = null
+
+    init {
+        applyTheme(AppPrefs.boardTheme(context))
+    }
+
+    fun applyTheme(theme: AppPrefs.BoardTheme) {
+        lightPaint.color = Color.parseColor(theme.light)
+        darkPaint.color = Color.parseColor(theme.dark)
+        coordOnLight.color = Color.parseColor(theme.dark)
+        coordOnDark.color = Color.parseColor(theme.light)
+        invalidate()
+    }
 
     fun getFen(): String = board.toFen()
     fun isFlipped(): Boolean = flipped
@@ -107,12 +132,17 @@ class ChessBoardView @JvmOverloads constructor(
     }
 
     fun setEngineArrows(moves: List<Arrow>) {
-        arrows = moves.take(3)
+        engineArrows = moves.take(3)
         invalidate()
     }
 
     fun clearArrows() {
-        arrows = emptyList()
+        engineArrows = emptyList()
+        invalidate()
+    }
+
+    fun clearUserArrows() {
+        userArrows.clear()
         invalidate()
     }
 
@@ -123,7 +153,7 @@ class ChessBoardView @JvmOverloads constructor(
             legalTargets = emptySet()
             lastFrom = null
             lastTo = null
-            arrows = emptyList()
+            engineArrows = emptyList()
             invalidate()
             listener?.onPositionChanged(board.toFen(), null)
         } catch (_: Exception) {
@@ -137,11 +167,18 @@ class ChessBoardView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setFlipped(value: Boolean) {
+        if (flipped != value) {
+            flipped = value
+            invalidate()
+        }
+    }
+
     fun flipSideToMove() {
         board.whiteToMove = !board.whiteToMove
         selected = null
         legalTargets = emptySet()
-        arrows = emptyList()
+        engineArrows = emptyList()
         invalidate()
         listener?.onPositionChanged(board.toFen(), null)
     }
@@ -192,12 +229,9 @@ class ChessBoardView @JvmOverloads constructor(
 
                 if (showCoordinates) {
                     val labelPaint = if (isLight) coordOnLight else coordOnDark
-                    // Rank numbers on the leftmost file (file 0 on screen)
                     if (file == 0) {
-                        val rankLabel = (dRank + 1).toString()
-                        canvas.drawText(rankLabel, left + sq * 0.06f, top + sq * 0.22f, labelPaint)
+                        canvas.drawText((dRank + 1).toString(), left + sq * 0.06f, top + sq * 0.22f, labelPaint)
                     }
-                    // File letters on the bottom rank (rank 7 on screen)
                     if (rank == 7) {
                         val fileLabel = ('a' + dFile).toString()
                         val tw = labelPaint.measureText(fileLabel)
@@ -217,20 +251,14 @@ class ChessBoardView @JvmOverloads constructor(
             }
         }
 
-        arrows.forEachIndexed { i, a ->
-            drawArrow(canvas, a.from, a.to, sq, i.coerceAtMost(2))
-        }
+        engineArrows.forEachIndexed { i, a -> drawArrow(canvas, a.from, a.to, sq, i.coerceAtMost(2)) }
+        userArrows.forEach { a -> drawArrow(canvas, a.from, a.to, sq, 3) }
     }
 
     private fun drawPieceAsset(canvas: Canvas, p: Char, left: Float, top: Float, sq: Float) {
         val d = pieceDrawables[p] ?: return
         val pad = sq * 0.06f
-        d.setBounds(
-            (left + pad).toInt(),
-            (top + pad).toInt(),
-            (left + sq - pad).toInt(),
-            (top + sq - pad).toInt()
-        )
+        d.setBounds((left + pad).toInt(), (top + pad).toInt(), (left + sq - pad).toInt(), (top + sq - pad).toInt())
         d.draw(canvas)
     }
 
@@ -245,9 +273,10 @@ class ChessBoardView @JvmOverloads constructor(
     private fun drawArrow(canvas: Canvas, from: Int, to: Int, sq: Float, rank: Int) {
         val (x1, y1) = squareCenter(from, sq)
         val (x2, y2) = squareCenter(to, sq)
-        val stroke = arrowStroke[rank]
-        val fill = arrowFill[rank]
-        stroke.strokeWidth = sq * (0.18f - rank * 0.03f)
+        val ri = rank.coerceIn(0, arrowStroke.lastIndex)
+        val stroke = arrowStroke[ri]
+        val fill = arrowFill[ri]
+        stroke.strokeWidth = sq * (0.18f - min(ri, 2) * 0.03f)
 
         val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
         val sx = x1 + cos(angle).toFloat() * sq * 0.18f
@@ -261,27 +290,59 @@ class ChessBoardView @JvmOverloads constructor(
         val tipX = x2 - cos(angle).toFloat() * sq * 0.08f
         val tipY = y2 - sin(angle).toFloat() * sq * 0.08f
         path.moveTo(tipX, tipY)
-        path.lineTo(
-            (ex - head * cos(angle - 0.55)).toFloat(),
-            (ey - head * sin(angle - 0.55)).toFloat()
-        )
-        path.lineTo(
-            (ex - head * cos(angle + 0.55)).toFloat(),
-            (ey - head * sin(angle + 0.55)).toFloat()
-        )
+        path.lineTo((ex - head * cos(angle - 0.55)).toFloat(), (ey - head * sin(angle - 0.55)).toFloat())
+        path.lineTo((ex - head * cos(angle + 0.55)).toFloat(), (ey - head * sin(angle + 0.55)).toFloat())
         path.close()
         canvas.drawPath(path, fill)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action != MotionEvent.ACTION_DOWN) return true
+    private fun squareFromTouch(x: Float, y: Float): Int {
         val size = min(width, height).toFloat()
         val sq = size / 8f
-        val file = (event.x / sq).toInt().coerceIn(0, 7)
-        val rank = (event.y / sq).toInt().coerceIn(0, 7)
+        val file = (x / sq).toInt().coerceIn(0, 7)
+        val rank = (y / sq).toInt().coerceIn(0, 7)
         val dRank = if (flipped) rank else 7 - rank
         val dFile = if (flipped) 7 - file else file
-        onSquareTapped(dFile + dRank * 8)
+        return dFile + dRank * 8
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                squareAtLastDown = squareFromTouch(event.x, event.y)
+                longPressArmed = false
+                arrowDrawFrom = null
+                removeCallbacks(longPressRunnable)
+                postDelayed(longPressRunnable, 450L)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                // cancel long-press if moved far
+                val from = squareAtLastDown ?: return true
+                val cur = squareFromTouch(event.x, event.y)
+                if (cur != from && !longPressArmed) {
+                    removeCallbacks(longPressRunnable)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                val from = arrowDrawFrom
+                val to = squareFromTouch(event.x, event.y)
+                if (longPressArmed && from != null && from != to) {
+                    // toggle user arrow
+                    val existing = userArrows.indexOfFirst { it.from == from && it.to == to }
+                    if (existing >= 0) userArrows.removeAt(existing)
+                    else userArrows.add(Arrow(from, to, 3))
+                    invalidate()
+                } else if (!longPressArmed && event.action == MotionEvent.ACTION_UP) {
+                    onSquareTapped(to)
+                }
+                longPressArmed = false
+                arrowDrawFrom = null
+                return true
+            }
+        }
         return true
     }
 
@@ -321,7 +382,8 @@ class ChessBoardView @JvmOverloads constructor(
         lastTo = move.to
         selected = null
         legalTargets = emptySet()
-        arrows = emptyList()
+        engineArrows = emptyList()
+        userArrows.clear()
         invalidate()
         listener?.onPositionChanged(board.toFen(), san)
     }
